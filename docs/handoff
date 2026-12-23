@@ -1,0 +1,151 @@
+# 引き継ぎ資料: Co-Learning Plus(Claude Codeで開発を進めるために)
+
+作成: 2026-12-23 / 状態: 叩き台(設計はKinさんと壁打ちで固めた内容。作る順番は【案】で、Claude Codeの最初に確認する)
+元資料: 要件メモ `claude/cpd-shinkou-requirements-v0.2.md`(正本)。このメモは、その要点と、作る側に必要な情報をまとめたもの。食い違いがあれば、要件メモを優先し、Kinさんに確認する。
+
+## 0. 最初に読むこと(Claude Codeへ)
+
+- **Kinさんとのやりとりは、すべて日本語**。**システムの中の表記(画面、ボタン、メール、エラー、シートの見出し・選択肢、Formの項目)は、すべて英語**。英語は短く平易に(現地の先生は、英語が第二・第三の言語の人も多い)。
+- Kinさんは**非エンジニア**。説明は平易に。専門用語は、かみくだいて言う。コードの中身より、「何ができるようになったか」「何を確認してほしいか」を伝える。
+- 進め方: **決まっていないことは、作る前にKinさんに確認する**(壁打ち)。大きな方針の変更や、取り消せないこと(公開の範囲、削除、外部への送信)は、必ず先に聞く。
+- **秘密の情報(パスワード、APIキー、スプレッドシートのID、個人のメールアドレス)を、リポジトリに入れない**。リポジトリは**公開(Public)**。秘密は、Apps Scriptの「スクリプト プロパティ」に置く。
+- 名前は **「Co-Learning Plus」**(「+」の記号は使わない。仮決定)。リポジトリは `Toh-Kin/co-learning-plus`(公開、作成済み)。
+- Kinさんの許可なく、GitHubへのpush、公開範囲の変更、メールの一斉送信、Googleのデータの削除をしない。
+
+**最初の依頼文(Claude Codeに貼る用)**
+「このリポジトリの `docs/handoff.md` と `docs/requirements.md` を読んでください。Co-Learning Plus を、`docs/handoff.md` の『作る順番』に沿って作ります。まず、作る順番の案を確認して、足りない点や順番の問題があれば教えてください。そのあと、最初の段階(M0)から、1つずつ進めます。説明は日本語で、非エンジニアに分かる言葉でお願いします。システムの画面の文言は英語です。」
+
+## 1. これは何か
+
+- e-Educationが自前で設計する、**ルワンダの教員研修(CPD)の進行システム**。既存の Co-Learning(動画にコメントするプラットフォーム、BacBon製)の考え方を取り込み、「いま何をどこでやるか」で迷わないよう、全体を1つのシステムにする。
+- 流れ: **Before**(授業動画を見て、時刻つきでコメント)→ **Discussion**(CPD当日、Guiding Questionについてグループで議論し、代表者が回答)→ **Reflection**(振り返り)→ **Report**(School Adminがレポートを作る)。
+- 動画は、各校のYouTubeの限定公開リンクを貼る(システムには保存しない)。
+- AIは組み込まない。システムがプロンプトを作り、利用者が好きなAIに貼って、返ってきたJSONを貼り戻す。
+- パイロット: TTCとDSが同じ「箱」を使う。画面は英語のみ。
+
+## 2. 全体像と構成
+
+画像: `docs/mockups/` の `Co-Learning Plus overall picture EN.png`(英語版。これを基準にする)。日本語版 `CPD system overall picture.png` は、名前が古い(「新システム」)ままなので、参考まで。
+
+- **画面(front end)**: GitHub Pages(静的なページ)。スマホ・タブレット・PCのブラウザ。
+- **受付係(back end)**: Google Apps Script(ウェブアプリとして公開)。**データの出し入れは、必ずここを通す**。ログイン状態、役割、所属の箱を、毎回サーバー側で確認する(画面を隠すだけでは足りない)。メール送信、状態の自動変更、集計、レポート用JSONの作成も担う。
+- **データ**: Googleスプレッドシート。**開けるのはAdmin以上だけ**。School Adminは画面だけで使う。
+- 構成は、Kinさんの既存アプリ(インタビュー記録アプリなど)と同じ考え方(GitHub Pages + Sheets + Apps Script)。
+- 実装の注意(Claude Codeが確認すること): GitHub PagesからApps Scriptを呼ぶときのブラウザの制限(CORS)に注意する(例: 事前確認が走らない形のPOSTにする)。Apps Scriptは、呼び出しのたびに、セッションのトークンを検証する。ログインのコードは、そのまま保存せず、ハッシュで持つ。コードの有効期限は約10分、間違いの回数に上限を設ける。
+- **システムのアドレスは、設定の1か所だけに書く**(あとで公開アドレスを変えても、直す場所を1つにするため)。公開アドレスは、現地に配る前に変えるかを検討する(要件メモ10章)。
+
+## 3. 画面のモックアップ(docs/mockups/ に入れる)
+
+すべて、**Kinさんが「イメージ通り」と確認済み**の画像(HTMLの元ファイルつき)。HTMLは、画像の元になった静的なモックで、**そのまま製品のコードではない**(参考として、見た目・配置・文言を合わせる)。
+
+| 画像 | 内容 |
+|---|---|
+| Lesson list image.png | 授業一覧(カード)。CPDの日、教科・学年、テーマ、授業者、状態、進み具合バー、次の一歩のボタン |
+| Lesson page image Before.png | 授業ページ「Before」。動画+コメント入力+一覧 |
+| Lesson page image Discussion.png | 「Discussion」3列。GQとコメントの一覧、グループの回答欄 |
+| Lesson page image Reflection.png | 「Reflection」3列 |
+| School Admin new lesson.png | 新しい授業の入力 |
+| School Admin Manage tab.png | 授業ページのManageタブ |
+| Report step 1〜4 *.png | レポート作成の4つの画面 |
+| Admin Users / Schools / Criteria.png | Admin以上の管理画面 |
+| Registration and emails.png | 登録Formと確認メール |
+| Login screens.png | ログイン(メール→6桁のコード) |
+| mobile.png | スマホ幅の見え方(参考) |
+
+見た目の注意: 白い背景。画面の文言は英語。**Report formats と Settings の画面は、まだ描いていない**(言葉だけ)。
+
+## 4. 決まっていることの要点(正本は要件メモ)
+
+**役割**: Super Admin(Kinさん)/ Admin(現地スタッフ、REB+。当面は全校のデータが見える)/ School Admin(校長、DOS、CPD担当)/ Ambassador / Participant。画面は全員同じで、権限のある人にだけ機能が追加される。不正な役職の値は、**Participant(いちばん低い権限)として扱う**。
+
+**登録とログイン**:
+- 登録は、Google Form(パイロット)。各自、メール(2回入力)、学校の記録と同じ氏名、所属校(選択式)、希望する役職、データの使い道の一文を入れる。**登録したら、Participantとしてすぐ使える**。登録の直後に、確認メールが自動で届く。Participant以外を希望する人は、Admin以上が名簿と照らして役職を変える(それまではParticipant)。
+- ログインは**メールだけ**。6桁のコード(約10分有効)。ログイン状態は約30日。メールは小文字にそろえる。
+- Usersシートが、**ユーザー情報の原本**。管理画面とシートは、双方向でつながる。役職の変更は、記録(誰が、いつ、何から何へ)を残す。
+
+**授業の状態**: Draft → Before → Discussion(CPDの日に自動)→ Reflection(翌日に自動)→ Report(School Adminが始める)→ Done。**日付で自動で進み、手動でも変えられる**。ParticipantにはReportとDoneを「Done」としてまとめて見せる。下書きはParticipantに見せない。
+
+**コメント**: Good/Improvement、基準(必須)、本文、動画の時刻(入力欄に触れた時点。取り直せる)。自分のコメントは、いつでも編集・削除できる(CPDの日からも)。返信は1段だけ、👍は1人1コメントに1回。返信と👍は、集計と「事前コメント済み」には数えない。他の人のコメントは、事前の期間から見える(書いた人の名前は小さく出す)。「事前コメント済み」は、**1件以上**(仮)。
+
+**議論**: グループ番号を選ぶ。回答は、**グループの代表者が1つ記入**。他のグループの回答は、**自分のグループが保存したあと**に見える。プロジェクターに映す「Present」の表示を作る(大きな文字、GQを上に、グループ番号だけ)。
+
+**振り返り**: 学んだこと(必須)、試すこと(必須)、取り組みたい基準(任意、1〜2つ)、5段階の評価(必須。**設問の文言は未決定**で、設定のシートに置く)、質問・その他(任意)。見られるのは、本人、School Admin、Admin以上だけ。
+
+**授業の登録(School Admin)**: 下書きの必須は、テーマ、授業者(登録済みの人から選ぶ。自由入力なし)、教科、学年・クラス、授業日。公開の必須は、YouTubeの限定公開リンク、CPDの日、評価クライテリアのセット。授業者が未登録なら、School Adminが自校のParticipantとして代行登録する。
+
+**評価クライテリア**: 当面は「Rwanda Primary v1」の1セットのみ(7項目、それぞれGoodとImprovementの文)。使われているセットを変えたら、新しいバージョンとして保存し、過去のコメントには当時の文言を残す。**文言の読み取り(Improvementが1枚目、Goodが2枚目)と、短い名前(仮)は、Kinさんの確認待ち**。
+
+**レポート**: 内容と形式は、仮。**流れだけが固定**: ①School Adminが「データを用意する」→ ②システムが集計してJSONにする → ③レポート作成ページがそのJSONを使う → ④システムがプロンプトを作り、利用者が1回コピーする → ⑤好きなAIに貼り、返ってきたJSONをコピーする → ⑥システムに貼り戻す(形式の確認。壊れていたら、直してもらう文を作る) → ⑦確認と編集 → Wordで書き出し。件数はシステムが数える(AIに数えさせない)。名前は「Teacher A」などに置き換える(初期はオン)。形式は、差し替えられる設定として持つ。
+
+**公開アドレスと名前**: 上の2章と、要件メモ10章を参照。
+
+## 5. データの構成(案)
+
+管理用スプレッドシート(Admin以上のみ): `Users`(原本)、`Schools`、`Boxes`、`Criteria`(セットとバージョン)、`ReportFormats`、`Settings`(振り返りの設問、公開アドレスなど)、`LoginLog`、`RoleChangeLog`、`FormResponses`(生の記録。直接は触らない)。
+
+箱ごとのスプレッドシート(シートはデータの種類ごと、授業IDで区別):
+- `Lessons`: lesson_id, lesson_date, teacher, subject, grade_class, theme, aim, focus_point, criteria_set, youtube_link, lesson_plan, cpd_date, state, guiding_question
+- `Comments`: lesson_id, comment_id, video_time, criterion_no, polarity(Good/Improvement), text, author, created_at, edited_at, deleted
+- `Replies`: lesson_id, reply_id, parent_comment_id, text, author, created_at
+- `Reactions`: lesson_id, comment_id, user, created_at
+- `Attendance`: lesson_id, person, pre_comment_done, day_attendance, reflection_done
+- `GQResponses`: lesson_id, gq, group_no, answerer, text
+- `Reflections`: lesson_id, person, (振り返りの各項目)
+
+パイロットの箱は1つ(TTCとDS)。最初の箱は、シートを直接編集して作る(箱の作成画面は第2段階)。
+
+## 6. 作る順番(【案】。最初に、Claude CodeがKinさんと確認する)
+
+- **済み**: YouTubeの試験(試作ページをGitHub Pagesに置いて、iPhone・PC・Androidで、ページ内の再生と時刻の取得を確認。2026-12-23)。試作は、リポジトリのルートの `index.html`。
+- **M0 準備**: リポジトリの整理(`docs/` に、このメモ、要件メモ、モックアップを入れる)。`CLAUDE.md` の作成(0章の決まりを書く)。公開アドレスなどの設定を1か所にまとめる。
+- **M1 画面の骨組み**: 模擬のデータで、授業一覧と「Before」(動画+コメントの入力と一覧)を、実際のスマホで動かす。この時点では、受付係なし。Kinさんと見た目と使い心地を確認。
+- **M2 受付係とログイン**: Apps Script、Usersシート、メールのコードによるログイン、セッション。役割の確認を、サーバー側に入れる。
+- **M3 登録**: 登録のGoogle Form、Formの回答からUsersへの自動コピー、確認メール(送り元のアカウントの準備が必要)。
+- **M4 授業の登録と一覧**: 新しい授業の入力(School Admin)、一覧を本物のデータで表示、状態の自動変更と手動変更。
+- **M5 コメント**: コメント、返信、👍、編集・削除、絞り込み(Mine / Good / Improvement / 人)、基準の集計。
+- **M6 議論と出席**: GQの設定、Discussion(3列)、グループの回答、他のグループの回答の公開の条件、出席の記録、Present表示。
+- **M7 振り返り**: Reflection(3列)、保存、見られる範囲。
+- **M8 Manageタブ**: 進み具合、授業情報の編集、状態の手動変更、CSV書き出し、Ambassadorの範囲。
+- **M9 レポート**: 集計のJSON、プロンプトの作成、貼り戻し、形式の確認と修復用のプロンプト、確認と編集。
+- **第2段階**: Adminの管理画面(Users、Schools、Criteria、Report formats、Settings)、箱の作成・Archive、Wordへの書き出し、通信が不安定なときの一時保存。
+- 各段階の終わりに、**実機(iPhone、Android、PC)での確認**と、**権限の確認**(Participantが、権限のない画面やデータに行けないこと)を行い、Kinさんに「何ができるようになったか」「確認してほしいこと」を報告する。
+
+## 7. まだ決まっていないこと(Kinさんに確認しながら進める)
+
+- 公開アドレス(独自ドメイン / GitHubの組織 / 今のまま)。**現地に配る前に決める**。e-Educationのドメインの管理者の確認。
+- Ambassadorを希望した人にも、追加の承認(Admin以上が確認)を入れるか(Claudeは、Participant以外のすべての役職に入れた。未回答)。
+- 評価クライテリアの文言の読み取りと、短い名前(仮: Links、Pace、Questions、Resources、Checking understanding、Support、Deep learning)。
+- 振り返りの5段階の設問の文言(現地メンバーの意見を聞いて決める。候補: 自分の授業で使えそう / 新しい気づき / 試したい気持ち)。
+- レポートの現地形式、指導案の形式(PDF、画像、リンク)。
+- メールの送り元アカウントと送信数の上限、ルワンダ宛のメールの届きやすさ。
+- 通信が不安定なときの一時保存(盛り込めたら最高)。
+- 「Present」(投影)の細かい形、Report formats と Settings の画面。
+- REB+が全校のコメントの中身を見られること(実際の学校で使う前に見直す)。
+- Manageタブと管理画面の使いやすさ(設計のあとに、School Adminなどに触ってもらって確認)。
+- 現地のネット環境で、YouTubeが安定して見られるか。
+- 【保留】Co-Learningの既存ユーザーの引き継ぎ。児童が映る動画の同意とサムネイル。
+- 登録Formは、学校の選択が自己申告のため、アドレスを知っている人は、その学校の授業が見える。パイロットは参加者にだけ配る。広げるときに見直す。ログイン画面の「登録されていません」の表示も、広げるときに、登録の有無にかかわらず同じ文言にする。
+
+## 8. Kinさんが用意するもの
+
+1. **GitHub**: リポジトリ `Toh-Kin/co-learning-plus`(作成済み、公開、GitHub Pages有効)。Claude Codeがpushできる状態(Kinさんの端末のログイン)。
+2. **Googleアカウント**: Apps Scriptとスプレッドシートを置く場所。**確認メールとログインのコードの送り元**は、e-EducationのGoogle Workspaceのアカウントが望ましい(無料のGmailは、1日の送信が約100通まで。Workspaceは約1,500通)。
+3. **管理用スプレッドシートの置き場**(Googleドライブ。Admin以上だけが開ける共有設定)。
+4. **最初の箱のデータ**: パイロット校の一覧(正式名称、学校ID、TTCかDSか)、最初のSchool Adminの名前とメール、評価クライテリア(Rwanda Primary v1)の確定した文言。
+5. **試験用の授業動画**: YouTubeの限定公開リンク1〜2本(児童が映らない動画が望ましい)。
+6. **試すための端末**: iPhone、Android、PC。現地メンバーに、使ってもらう時間の確保。
+7. **決めること**: 公開アドレス、Ambassadorの承認、設問の文言(現地の意見のあと)。
+
+## 9. 確認の仕方(各段階で)
+
+- 動作: 実機で、登録 → ログイン → 授業一覧 → コメント → 議論 → 振り返り → レポートの流れを通す。
+- 権限: Participantで、Manage、Admin、他校のデータ、下書きの授業に行けないことを確かめる(画面だけでなく、受付係に直接データを要求しても通らないこと)。
+- 言語: 画面とメールに、日本語が混ざっていないこと。英語が長すぎないこと。
+- 記録: 各段階の終わりに、決まったこと・変えたこと・未決のことを、`docs/` のメモに残す。
+
+## 10. 参照
+
+- 要件メモ: `claude/cpd-shinkou-requirements-v0.2.md`(正本)
+- 設計メモ(履歴): `claude/cpd-shinkou-design-memo-v0.1.md`
+- 既存の引き継ぎ資料(書き方の参考): `claude/handoff-ds-teacher-interview-app.md`
+- 試作(YouTubeの試験): リポジトリの `index.html`
