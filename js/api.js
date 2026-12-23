@@ -1,0 +1,81 @@
+// All reading and writing goes through this file. In M1 it uses sample data kept on this device.
+// From M2 the same functions will call the Google Apps Script web app, so the screens do not change.
+window.CLP_API = (function () {
+  "use strict";
+  var KEY = "clp-sample-v1", S = window.CLP_SAMPLE, db = load();
+
+  function fresh() { return JSON.parse(JSON.stringify({ comments: S.comments, next: 1 })); }
+  function load() {
+    try { var d = JSON.parse(localStorage.getItem(KEY)); if (d && Array.isArray(d.comments)) return d; } catch (e) {}
+    return fresh();
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} }
+  function done(v) { return Promise.resolve(v); }
+  function fail(m) { return Promise.reject(new Error(m)); }
+  function newId(p) { return p + "n" + (db.next++); }
+
+  function commentView(c) {
+    return {
+      id: c.id, sec: c.sec, criterion: c.criterion, type: c.type, deleted: !!c.deleted, edited: !!c.edited,
+      text: c.deleted ? "" : c.text, authorId: c.author, author: S.users[c.author], mine: c.author === S.me,
+      likes: c.likes.length, liked: c.likes.indexOf(S.me) > -1,
+      replies: c.replies.map(function (r) { return { id: r.id, text: r.text, author: S.users[r.author], mine: r.author === S.me }; })
+    };
+  }
+  function lessonView(l) {
+    var d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + l.cpdInDays);
+    var commented = db.comments.some(function (c) { return c.lesson === l.id && c.author === S.me && !c.deleted; });
+    return {
+      id: l.id, theme: l.theme, subject: l.subject, grade: l.grade, teacher: S.users[l.teacher], video: l.video,
+      focus: l.focus, aim: l.aim, cpdDate: d, days: l.cpdInDays, state: l.state === "Report" ? "Done" : l.state,
+      progress: { commented: commented, joined: l.joined, reflected: l.reflected }
+    };
+  }
+  function findLesson(id) { return S.lessons.filter(function (l) { return l.id === id; })[0]; }
+  function find(id) { return db.comments.filter(function (c) { return c.id === id && !c.deleted; })[0]; }
+  function check(v) {
+    if (v.type !== "Good" && v.type !== "Improvement") return "Choose Good or Improvement.";
+    if (!S.criteria.some(function (c) { return c.no === v.criterion; })) return "Choose a criterion.";
+    if (!String(v.text || "").trim()) return "Write a comment first.";
+    return "";
+  }
+
+  return {
+    isSample: true,
+    me: function () { return done({ id: S.me, name: S.users[S.me], role: "Participant" }); },
+    criteria: function () { return done(S.criteria); },
+    listLessons: function () { return done(S.lessons.map(lessonView)); },
+    getLesson: function (id) { var l = findLesson(id); return l ? done(lessonView(l)) : fail("This lesson was not found."); },
+    listComments: function (lessonId) {
+      return done(db.comments.filter(function (c) { return c.lesson === lessonId && (!c.deleted || c.replies.length); })
+        .sort(function (a, b) { return a.sec - b.sec; }).map(commentView));
+    },
+    addComment: function (lessonId, v) {
+      var m = check(v); if (m) return fail(m);
+      var c = { id: newId("c"), lesson: lessonId, sec: Math.max(0, Math.floor(v.sec || 0)), criterion: v.criterion, type: v.type, text: v.text.trim(), author: S.me, likes: [], replies: [] };
+      db.comments.push(c); save(); return done(commentView(c));
+    },
+    editComment: function (id, v) {
+      var c = find(id), m = check(v);
+      if (!c || c.author !== S.me) return fail("You can only edit your own comments.");
+      if (m) return fail(m);
+      c.type = v.type; c.criterion = v.criterion; c.text = v.text.trim(); c.edited = true; save(); return done(commentView(c));
+    },
+    deleteComment: function (id) {
+      var c = find(id);
+      if (!c || c.author !== S.me) return fail("You can only delete your own comments.");
+      c.deleted = true; save(); return done(true);
+    },
+    toggleLike: function (id) {
+      var c = find(id); if (!c) return fail("This comment was deleted.");
+      var i = c.likes.indexOf(S.me); if (i > -1) c.likes.splice(i, 1); else c.likes.push(S.me);
+      save(); return done(commentView(c));
+    },
+    addReply: function (id, text) {
+      var c = find(id); if (!c) return fail("This comment was deleted.");
+      if (!String(text || "").trim()) return fail("Write a reply first.");
+      c.replies.push({ id: newId("r"), text: text.trim(), author: S.me }); save(); return done(commentView(c));
+    },
+    resetSample: function () { db = fresh(); save(); return done(true); }
+  };
+})();
