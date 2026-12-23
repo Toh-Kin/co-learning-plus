@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fff;font-family:"Helvetica Neue",Arial,sans-serif;color:#1f1f1e;padding:28px;width:1000px}
+.bar{display:flex;gap:10px;margin-bottom:16px;font-size:13px}
+.sel{padding:7px 12px;border:1px solid #c9c9c6;border-radius:8px;background:#fff}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.card{border:1px solid #dcdcd8;border-radius:12px;overflow:hidden;background:#fff}
+.card.act{border:1.5px solid #8d8d88}
+.thumb{height:84px;background:#efefec;display:flex;align-items:center;justify-content:center;font-size:12px;color:#77776f}
+.body{padding:14px}
+.date{font-size:13px;font-weight:600}
+.tag{display:inline-block;font-size:12px;padding:2px 9px;border-radius:8px;margin:6px 0}
+.title{font-size:15px;font-weight:600;line-height:1.35}
+.who{font-size:12px;color:#6b6b66;margin:3px 0 12px}
+.prog{display:flex;gap:4px;margin-bottom:6px}
+.prog span{flex:1;height:6px;border-radius:3px;background:#e6e6e2}
+.prog .on{background:#2f6fd0}.prog .ok{background:#3b8a3e}
+.state{font-size:12px;margin-bottom:12px}
+.chip{padding:2px 9px;border-radius:8px;margin-right:6px}
+.btn{text-align:center;font-size:13px;padding:8px;border:1px solid #b5b5b0;border-radius:8px}
+</style></head><body>
+<div class="bar"><span class="sel">Sort: Needs action first &#9662;</span><span class="sel">State: All &#9662;</span></div>
+<div class="grid">
+ <div class="card act"><div class="thumb">video thumbnail</div><div class="body">
+  <div class="date" style="color:#1d56a8">CPD 12 Jan &middot; in 3 days</div>
+  <span class="tag" style="background:#e3f1e3;color:#2a6a2d">Maths &middot; P4</span>
+  <div class="title">Fractions: equal parts</div><div class="who">A. Mukamana</div>
+  <div class="prog"><span class="on"></span><span></span><span></span></div>
+  <div class="state"><span class="chip" style="background:#e3edfb;color:#1d56a8">Before</span><span style="color:#6b6b66">1 / 3</span></div>
+  <div class="btn">Write comments</div></div></div>
+ <div class="card"><div class="thumb">video thumbnail</div><div class="body">
+  <div class="date" style="color:#8a5a00">CPD 5 Jan &middot; 2 days ago</div>
+  <span class="tag" style="background:#e3edfb;color:#1d56a8">English &middot; P5</span>
+  <div class="title">Reading: finding the main idea</div><div class="who">J. Uwase</div>
+  <div class="prog"><span class="on"></span><span class="on"></span><span></span></div>
+  <div class="state"><span class="chip" style="background:#fbf0d9;color:#8a5a00">Reflection</span><span style="color:#6b6b66">2 / 3</span></div>
+  <div class="btn">Write reflection</div></div></div>
+ <div class="card" style="opacity:.85"><div class="thumb">video thumbnail</div><div class="body">
+  <div class="date" style="color:#6b6b66">CPD 15 Dec</div>
+  <span class="tag" style="background:#efefec;color:#444">Science &middot; P6</span>
+  <div class="title">Plants: parts and jobs</div><div class="who">E. Niyonsenga</div>
+  <div class="prog"><span class="ok"></span><span class="ok"></span><span class="ok"></span></div>
+  <div class="state"><span class="chip" style="background:#e3f1e3;color:#2a6a2d">Done</span><span style="color:#6b6b66">3 / 3</span></div></div></div>
+</div>
+</body></html>

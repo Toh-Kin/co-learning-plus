@@ -1,0 +1,93 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{margin:0;background:#fff;font-family:"Noto Sans CJK JP","Noto Sans JP",sans-serif}
+text{fill:#1f1f1e}
+.t{font-size:15px}.s{font-size:12.5px;fill:#555}.h{font-size:16px;font-weight:700}.sm{font-size:12px;fill:#444}
+</style></head><body>
+<svg width="1400" height="900" viewBox="0 0 1400 900" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L8 5L1 9" fill="none" stroke="#666" stroke-width="1.5"/></marker></defs>
+<text x="30" y="38" style="font-size:22px;font-weight:700">CPD進行システム 全体像</text>
+<text x="30" y="60" class="s">各校のYouTube動画 × 時刻つきコメント × CPDの進行 × レポート作成を、1つのシステムの中で完結させる(2026-12-23時点・設計案)</text>
+
+<!-- registration -->
+<rect x="30" y="85" width="270" height="92" rx="10" fill="#f3effb" stroke="#b8a6e0"/>
+<text x="45" y="110" class="h">最初の1回: 登録</text>
+<text x="45" y="132" class="t">Googleフォームで登録</text>
+<text x="45" y="152" class="t">→ 確認メールが自動で届く</text>
+<text x="45" y="170" class="s">登録したら、すぐ使える(Participant)</text>
+
+<!-- people -->
+<text x="30" y="212" class="h">使う人(役割)</text>
+<g>
+<rect x="30" y="224" width="270" height="86" rx="10" fill="#fdf6e6" stroke="#e0c27a"/>
+<text x="45" y="248" class="h">Participant</text><text x="45" y="268" class="s">一般教員・学生教員</text><text x="45" y="288" class="t">見る・コメント・議論・振り返り</text>
+<rect x="30" y="320" width="270" height="86" rx="10" fill="#fdf6e6" stroke="#e0c27a"/>
+<text x="45" y="344" class="h">Ambassador</text><text x="45" y="364" class="s">ICTアンバサダー</text><text x="45" y="384" class="t">+ GQの設定・進み具合を見る</text>
+<rect x="30" y="416" width="270" height="86" rx="10" fill="#fdf6e6" stroke="#e0c27a"/>
+<text x="45" y="440" class="h">School Admin</text><text x="45" y="460" class="s">校長・DOS・CPD担当</text><text x="45" y="480" class="t">+ 授業の登録・レポート作成</text>
+<rect x="30" y="512" width="270" height="86" rx="10" fill="#fdf6e6" stroke="#e0c27a"/>
+<text x="45" y="536" class="h">Admin / Super Admin</text><text x="45" y="556" class="s">現地スタッフ・REB+・Kin</text><text x="45" y="576" class="t">+ ユーザー・学校・基準の管理</text>
+</g>
+<text x="30" y="624" class="s">権限のある人にだけ、同じ画面に機能が追加される</text>
+
+<!-- system -->
+<rect x="360" y="85" width="380" height="540" rx="12" fill="#eaf5f1" stroke="#7cc2ab"/>
+<text x="378" y="112" class="h">新システム(ブラウザで開く)</text>
+<text x="378" y="132" class="s">スマホ・タブレット・PC / 画面は英語 / GitHub Pages</text>
+<g>
+<rect x="378" y="148" width="344" height="46" rx="8" fill="#fff" stroke="#9fd3c1"/><text x="392" y="168" class="t">ログイン</text><text x="392" y="186" class="s">メールを入れて、6桁のコード(パスワードなし)</text>
+<rect x="378" y="204" width="344" height="46" rx="8" fill="#fff" stroke="#9fd3c1"/><text x="392" y="224" class="t">授業一覧(カード)</text><text x="392" y="242" class="s">いつのCPD・教科・テーマ・自分の進み具合</text>
+<rect x="378" y="260" width="344" height="118" rx="8" fill="#fff" stroke="#9fd3c1"/><text x="392" y="280" class="t">授業ページ(時間の順に3つの段階)</text>
+<rect x="392" y="292" width="98" height="40" rx="6" fill="#e3edfb"/><text x="402" y="310" class="sm" style="font-weight:700">①事前</text><text x="402" y="325" class="sm">動画+コメント</text>
+<rect x="498" y="292" width="98" height="40" rx="6" fill="#fbf0d9"/><text x="508" y="310" class="sm" style="font-weight:700">②議論</text><text x="508" y="325" class="sm">GQ+回答</text>
+<rect x="604" y="292" width="104" height="40" rx="6" fill="#e3f1e3"/><text x="614" y="310" class="sm" style="font-weight:700">③振り返り</text><text x="614" y="325" class="sm">学び・試すこと</text>
+<text x="392" y="352" class="s">コメントには返信・👍。他の人のコメントも見られる</text>
+<text x="392" y="368" class="s">議論は全グループの回答を共有(プロジェクターに映せる)</text>
+<rect x="378" y="388" width="344" height="46" rx="8" fill="#fff" stroke="#9fd3c1"/><text x="392" y="408" class="t">Manageタブ(権限のある人だけ)</text><text x="392" y="426" class="s">授業の編集・GQ・進み具合・全グループの回答</text>
+<rect x="378" y="444" width="344" height="82" rx="8" fill="#fff" stroke="#9fd3c1"/><text x="392" y="464" class="t">レポート作成(School Admin)</text><text x="392" y="484" class="s">①データ確認 ②プロンプトをコピー ③AIの答えを貼る</text><text x="392" y="502" class="s">④確認・編集して Word で書き出す</text><text x="392" y="518" class="s">数字はシステムが数える。AIは文章のまとめだけ</text>
+<rect x="378" y="536" width="344" height="76" rx="8" fill="#fff" stroke="#9fd3c1"/><text x="392" y="556" class="t">Adminメニュー(Admin以上だけ)</text><text x="392" y="576" class="s">Users(役職の承認) / Schools(学校と箱)</text><text x="392" y="594" class="s">Criteria(評価の基準) / Report formats / Settings</text>
+</g>
+
+<!-- gate -->
+<rect x="790" y="85" width="190" height="540" rx="12" fill="#f4f4f1" stroke="#b5b5ae"/>
+<text x="808" y="112" class="h">受付係</text><text x="808" y="132" class="s">(Google Apps Script)</text>
+<text x="806" y="170" class="t">データの出し入れは、</text><text x="806" y="190" class="t">必ずここを通す</text>
+<text x="806" y="226" class="s">・ログイン状態の確認</text><text x="806" y="246" class="s">・役割の確認</text><text x="806" y="266" class="s">・所属の箱の確認</text>
+<text x="806" y="306" class="s">その他の仕事:</text><text x="806" y="326" class="s">・確認メール、コードの送信</text><text x="806" y="346" class="s">・状態を日付で自動で進める</text><text x="806" y="366" class="s">・コメントや出席の集計</text><text x="806" y="386" class="s">・レポート用のJSON作成</text>
+<text x="806" y="440" class="s">画面を隠すだけでは足りない</text><text x="806" y="458" class="s">ので、サーバー側で必ず確認</text>
+
+<!-- data -->
+<rect x="1030" y="85" width="340" height="540" rx="12" fill="#f3effb" stroke="#b8a6e0"/>
+<text x="1048" y="112" class="h">データ(Googleスプレッドシート)</text>
+<text x="1048" y="132" class="s">スプレッドシートを開けるのは Admin以上だけ</text>
+<rect x="1048" y="148" width="304" height="170" rx="8" fill="#fff" stroke="#cfc3ee"/>
+<text x="1062" y="170" class="t" style="font-weight:700">管理用(全体で1つ)</text>
+<text x="1062" y="194" class="s">・Users(ユーザー情報の原本)</text><text x="1062" y="214" class="s">・Schools(学校の一覧)・Boxes(箱の一覧)</text><text x="1062" y="234" class="s">・Criteria(評価の基準のセット・バージョン)</text><text x="1062" y="254" class="s">・Report formats(レポートの形式)</text><text x="1062" y="274" class="s">・Settings(振り返りの設問など)・ログインの記録</text><text x="1062" y="302" class="s" style="fill:#7a5c00">Formの回答は別シートに生の記録として残す</text>
+<rect x="1048" y="332" width="304" height="212" rx="8" fill="#fff" stroke="#cfc3ee"/>
+<text x="1062" y="354" class="t" style="font-weight:700">学校の箱(学校ごと・パイロットは1つ)</text>
+<text x="1062" y="376" class="s">Pilot box = TTC + DS</text>
+<text x="1062" y="400" class="s">・Lessons(授業の情報・状態・GQ)</text><text x="1062" y="420" class="s">・Comments / Replies / Reactions</text><text x="1062" y="440" class="s">・Attendance(事前・当日・振り返り)</text><text x="1062" y="460" class="s">・GQ answers(グループの回答)</text><text x="1062" y="480" class="s">・Reflections(振り返り)</text>
+<text x="1062" y="512" class="s">シートは種類ごと。授業IDで区別</text><text x="1062" y="530" class="s">箱を分けるので、学校ごとに整理できる</text>
+<text x="1048" y="578" class="s">箱の作成・Archiveは Admin以上(Archiveで隠す、</text><text x="1048" y="596" class="s">完全に消せるのはSuper Adminだけ)</text>
+
+<!-- arrows main -->
+<path d="M300 400 L356 400" stroke="#666" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<path d="M740 360 L786 360" stroke="#666" stroke-width="1.6" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
+<path d="M982 360 L1026 360" stroke="#666" stroke-width="1.6" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
+<path d="M165 177 L165 218" stroke="#666" stroke-width="1.6" fill="none" marker-end="url(#a)" stroke-dasharray="4 3"/>
+<text x="176" y="204" class="sm">登録→使える</text>
+
+<!-- external -->
+<text x="30" y="672" class="h">システムの外とのつながり</text>
+<rect x="360" y="690" width="320" height="150" rx="10" fill="#fdecea" stroke="#e5a39b"/>
+<text x="376" y="714" class="h">YouTube(各校のチャンネル)</text>
+<text x="376" y="738" class="s">・授業動画は、学校が自分のチャンネルに</text><text x="376" y="756" class="s">　限定公開でアップロード(現場で慣れた方法)</text><text x="376" y="780" class="s">・システムには「リンク」だけを保存</text><text x="376" y="798" class="s">・授業ページに埋め込んで再生し、</text><text x="376" y="816" class="s">　その時刻でコメントを付ける</text>
+<rect x="720" y="690" width="320" height="150" rx="10" fill="#e9f0fb" stroke="#9db8e2"/>
+<text x="736" y="714" class="h">いつものAI(無料・有償どちらでも)</text>
+<text x="736" y="738" class="s">・システムが作ったプロンプトを、</text><text x="736" y="756" class="s">　利用者が1回コピーして、AIに貼る</text><text x="736" y="780" class="s">・AIが返したJSONを、1回コピーして、</text><text x="736" y="798" class="s">　システムに貼って戻す</text><text x="736" y="820" class="s">・AIは組み込まない。送るのは名前を置き換えたデータだけ</text>
+<rect x="1080" y="690" width="290" height="150" rx="10" fill="#eef7ee" stroke="#9ccb9d"/>
+<text x="1096" y="714" class="h">Word(レポート)</text>
+<text x="1096" y="738" class="s">・数字(システム)+文章(AI→人が編集)</text><text x="1096" y="758" class="s">・現地の形式があれば、形式を差し替え</text><text x="1096" y="778" class="s">　(Report formatsで管理)</text>
+<text x="30" y="708" class="s">パイロットのきまり:</text><text x="30" y="728" class="s">・ログインはメールだけ</text><text x="30" y="746" class="s">・TTCとDSは同じ箱</text><text x="30" y="764" class="s">・REB+はAdminレベルで</text><text x="30" y="782" class="s">　全校のデータを見られる</text><text x="30" y="800" class="s">・通信が不安定なときの</text><text x="30" y="818" class="s">　一時保存は、できれば追加</text>
+<path d="M520 626 L520 688 M520 656 L1225 656 M880 656 L880 688 M1225 656 L1225 688" stroke="#666" stroke-width="1.8" fill="none"/>
+<text x="540" y="650" class="sm">システムの外とは、リンク・コピー&amp;貼り付け・書き出しでつなぐ</text>
+</svg></body></html>

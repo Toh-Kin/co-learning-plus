@@ -1,0 +1,73 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}
+body{margin:0;background:#fff;font-family:"Helvetica Neue",Arial,sans-serif;color:#1f1f1e;width:1180px;padding:0}
+.top{display:flex;align-items:center;justify-content:space-between;padding:14px 24px;border-bottom:1px solid #dcdcd8}
+.top .l{display:flex;gap:18px;align-items:center;font-size:14px}
+.step{display:flex;align-items:center;gap:8px;font-size:13px}
+.step b{display:inline-block;padding:5px 12px;border-radius:16px;background:#e3edfb;color:#1d56a8;font-weight:600}
+.step i{font-style:normal;padding:5px 12px;border-radius:16px;border:1px solid #dcdcd8;color:#77776f}
+.prog{font-size:13px;color:#6b6b66}
+.main{display:grid;grid-template-columns:1fr 380px}
+.left{padding:20px 24px;border-right:1px solid #dcdcd8}
+.video{background:#2a2a28;border-radius:6px;height:400px;position:relative;color:#bbb;display:flex;align-items:center;justify-content:center;font-size:15px}
+.ctl{position:absolute;left:0;right:0;bottom:0;padding:10px 14px;font-size:12px;color:#ddd;background:rgba(0,0,0,.35)}
+.line{height:4px;background:#666;border-radius:2px;margin-bottom:6px;position:relative}
+.line u{position:absolute;left:0;top:0;height:4px;width:30%;background:#e0463d;border-radius:2px}
+.line s{position:absolute;top:-3px;width:3px;height:10px;background:#fff;text-decoration:none}
+.tabs{display:flex;gap:22px;border-bottom:1px solid #dcdcd8;margin-top:14px;font-size:14px}
+.tabs span{padding:10px 0;color:#6b6b66}.tabs .on{color:#1f1f1e;font-weight:600;border-bottom:2px solid #1f1f1e}
+.ov{padding-top:14px}
+.ov h1{font-size:20px;margin:0 0 6px}
+.meta{font-size:13px;color:#6b6b66;margin-bottom:12px;display:flex;gap:10px;align-items:center}
+.tag{padding:2px 9px;border-radius:8px;font-size:12px;background:#e3f1e3;color:#2a6a2d}
+.look{background:#fbf0d9;color:#6a4500;border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:10px}
+.aim{font-size:13px;color:#444}
+.side{padding:16px 18px;display:flex;flex-direction:column;gap:10px}
+.side h2{font-size:15px;margin:0}
+.fil{display:flex;gap:6px;flex-wrap:wrap;font-size:12px}
+.fil span{padding:3px 10px;border-radius:8px;border:1px solid #dcdcd8;background:#fff}
+.fil .g{background:#e3f1e3;color:#2a6a2d;border-color:#e3f1e3}.fil .i{background:#fbe6e6;color:#a03030;border-color:#fbe6e6}
+.cm{border-top:1px solid #ececea;padding:9px 0;font-size:13px}
+.cm .t{color:#1d56a8;font-weight:600;margin-right:6px}
+.cm .n{font-size:11px;color:#8a8a84}
+.cm .b{font-size:11px;color:#6b6b66;margin-top:4px;display:flex;gap:14px}
+.cb{font-size:11px;padding:1px 7px;border-radius:6px;margin-right:6px}
+.rep{margin:6px 0 0 14px;padding-left:10px;border-left:2px solid #e6e6e2;font-size:12px;color:#444}
+.inp{border:1px solid #c9c9c6;border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;margin-top:4px}
+.sel{border:1px solid #c9c9c6;border-radius:8px;padding:6px 10px;font-size:12px}
+.ta{border:1px solid #c9c9c6;border-radius:8px;padding:8px;font-size:12px;color:#99998f;min-height:54px}
+.btn{font-size:12px;padding:6px 14px;border-radius:8px;background:#1f1f1e;color:#fff}
+
+.wrap{padding:20px 28px;width:1180px}
+.menu{display:flex;gap:22px;font-size:14px;border-bottom:1px solid #dcdcd8;margin-bottom:16px}
+.menu span{padding:10px 0;color:#6b6b66}.menu .on{color:#1f1f1e;font-weight:600;border-bottom:2px solid #1f1f1e}
+.req{border:1px solid #f0d9a8;background:#fdf6e6;border-radius:12px;padding:12px 16px;margin-bottom:16px}
+.req h3{font-size:14px;margin:0 0 8px}
+.rq{display:flex;justify-content:space-between;align-items:center;font-size:13px;padding:7px 0;border-top:1px solid #f0e4c4}
+.rq:first-of-type{border-top:none}
+.b1{display:inline-block;font-size:12px;padding:5px 12px;border-radius:8px;border:1px solid #b5b5b0;background:#fff}
+.b2{display:inline-block;font-size:12px;padding:5px 12px;border-radius:8px;background:#1f1f1e;color:#fff}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:12px;font-size:12px}
+.sel{padding:6px 10px;border:1px solid #c9c9c6;border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:12px}
+th{text-align:left;color:#6b6b66;font-weight:600;padding:8px;border-bottom:1px solid #dcdcd8}
+td{padding:8px;border-bottom:1px solid #ececea}
+.pill{font-size:11px;padding:2px 9px;border-radius:8px}
+.warn{font-size:11px;color:#8a5a00}
+body{width:1180px}</style></head><body><div class="top"><div class="l"><span>&#8592; Lessons</span><b>Admin</b></div><div class="prog">Super Admin &middot; Kin</div></div>
+<div class="wrap">
+<div class="menu"><span class="on">Users</span><span>Schools</span><span>Criteria</span><span>Report formats</span><span>Settings</span></div>
+<div class="req"><h3>Role requests (3)</h3>
+<div class="rq"><span><b>M. Uwimana</b> &middot; Kigali TTC &middot; asked for <b>School Admin</b> <span style="color:#8a8a84">&middot; registered 20 Dec</span></span><span style="display:flex;gap:8px"><span class="b2">Approve</span><span class="b1">Keep as Participant</span></span></div>
+<div class="rq"><span><b>C. Mugisha</b> &middot; Kigali TTC &middot; asked for <b>Ambassador</b> <span style="color:#8a8a84">&middot; registered 21 Dec</span></span><span style="display:flex;gap:8px"><span class="b2">Approve</span><span class="b1">Keep as Participant</span></span></div>
+<div class="rq"><span><b>D. Ishimwe</b> &middot; REB &middot; asked for <b>Admin</b> <span style="color:#8a8a84">&middot; registered 22 Dec</span></span><span style="display:flex;gap:8px"><span class="b2">Approve</span><span class="b1">Keep as Participant</span></span></div></div>
+<div class="bar"><span class="sel">School: All &#9662;</span><span class="sel">Role: All &#9662;</span><span class="sel">Search name or email</span><span style="flex:1"></span><span class="b2">+ Add person</span></div>
+<table><tr><th>Name</th><th>Email</th><th>School</th><th>Role</th><th>Last login</th><th></th></tr>
+<tr><td>A. Mukamana</td><td>a.mukamana@example.com</td><td>Kigali TTC</td><td><span class="pill" style="background:#efefec">Participant</span></td><td>22 Dec</td><td>&#8943;</td></tr>
+<tr><td>J. Uwase</td><td>j.uwase@example.com</td><td>Kigali TTC</td><td><span class="pill" style="background:#e3edfb;color:#1d56a8">Ambassador</span></td><td>23 Dec</td><td>&#8943;</td></tr>
+<tr><td>P. Habimana</td><td>p.habimana@example.com</td><td>Kigali TTC</td><td><span class="pill" style="background:#e3f1e3;color:#2a6a2d">School Admin</span> <span style="font-size:11px;color:#6b6b66">DOS</span></td><td>23 Dec</td><td>&#8943;</td></tr>
+<tr><td>E. Niyonsenga</td><td>e.niyonsenga@example.com</td><td>Kigali TTC</td><td><span class="pill" style="background:#efefec">Participant</span></td><td>&mdash; <span class="warn">never logged in</span></td><td>&#8943;</td></tr>
+<tr><td>J. Uwase <span class="warn">possible duplicate</span></td><td>uwase.j@example.com</td><td>Kigali TTC</td><td><span class="pill" style="background:#efefec">Participant</span></td><td>&mdash;</td><td><span class="b1">Merge</span></td></tr>
+</table>
+<div style="font-size:12px;color:#6b6b66;margin-top:12px">The &#8943; menu: change role, change school, edit email, deactivate. Email addresses are visible to Admin and above only.</div>
+</div></body></html>
