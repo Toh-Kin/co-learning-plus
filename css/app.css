@@ -125,6 +125,16 @@ textarea{width:100%;border:1px solid var(--line2);border-radius:8px;padding:8px 
 .files li{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;font-size:14px;overflow-wrap:anywhere}
 .files li>div{flex-basis:100%}.files img{max-width:100%;border:1px solid var(--line);border-radius:6px}.files .go{display:inline-block}
 .files .sure{color:var(--red)}
+.picture{display:block;width:100%;cursor:zoom-in}.picture img{display:block;width:100%}
+.viewer{position:fixed;inset:0;z-index:10;background:#161615;color:#fff;display:flex;flex-direction:column}
+.vbar{display:flex;align-items:center;gap:8px;padding:8px 10px;padding-top:max(8px,env(safe-area-inset-top))}
+.vbar span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.vbar button{min-width:46px;min-height:44px;padding:0 14px;border:1px solid #77776f;border-radius:8px;font-size:17px}
+.viewer .area{flex:1;min-height:0;overflow:auto;display:flex;touch-action:pan-x pan-y;overscroll-behavior:contain}
+.viewer .area img{margin:auto;flex:none;display:block;user-select:none;-webkit-user-select:none}
+.noscroll{overflow:hidden}
+.listtop{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.rep .text{font-size:12px;padding:4px}.rep .sure{color:var(--red)}
 .need{color:var(--amber);font-size:14px}.need:empty{display:none}
 .okmsg{background:var(--green-bg);color:var(--green);border-radius:10px;padding:10px 12px;font-size:14px}
 button.go{background:#fff}

@@ -40,9 +40,9 @@
   function link(l, stage) { return "#/lesson/" + encodeURIComponent(l.id) + (stage ? "/" + stage.toLowerCase() : ""); }
 
   function sampleBar() {
-    if (!API.isSample) return null;
-    return h("div", { class: "sample" }, API.hasLogin ? "Comments are a trial for now: they are saved on this device only. " : "Sample data. What you write is saved on this device only. ",
-      h("button", { class: "text", type: "button", onclick: function () { API.resetSample().then(function () { drafts = {}; route(); }); } }, API.hasLogin ? "Clear my trial comments" : "Reset sample"));
+    if (API.hasLogin) return null;
+    return h("div", { class: "sample" }, "Sample data. What you write is saved on this device only. ",
+      h("button", { class: "text", type: "button", onclick: function () { API.resetSample().then(function () { drafts = {}; route(); }); } }, "Reset sample"));
   }
 
   // ---------- Lesson list ----------
@@ -123,6 +123,11 @@
   }
 
   // ---------- Lesson plan files ----------
+  function newKey() { // letters and numbers, made on this device
+    var a = new Uint8Array(16), s = ""; window.crypto.getRandomValues(a);
+    for (var i = 0; i < a.length; i++) s += (a[i] % 36).toString(36);
+    return s;
+  }
   function planFiles(lesson) {
     if (!lesson.files || !lesson.files.length) return h("p", { class: "aim" }, "No lesson plan yet.");
     return h("ul", { class: "files" }, lesson.files.map(function (f) {
@@ -131,7 +136,10 @@
         API.getFile(lesson.id, f.id).then(function (d) {
           var url = URL.createObjectURL(new Blob([bytes(d.data)], { type: d.type }));
           show.hidden = true;
-          fill(out, d.type === "application/pdf" ? h("a", { class: "go", href: url, target: "_blank", rel: "noopener" }, "Open the PDF") : h("a", { href: url, target: "_blank", rel: "noopener" }, h("img", { src: url, alt: d.name })));
+          if (d.type === "application/pdf") return fill(out, h("a", { class: "go", href: url, target: "_blank", rel: "noopener" }, "Open the PDF"));
+          var larger = function () { window.CLP_VIEWER.open(url, d.name); };
+          fill(out, h("button", { type: "button", class: "picture", "aria-label": "Make larger: " + d.name, onclick: larger }, h("img", { src: url, alt: "" })), h("p", { class: "small" }, "Tap the picture to make it larger."));
+          if (out.isConnected && !out.closest("[hidden]")) larger();
         }).catch(function (e) { show.disabled = false; show.textContent = "Show"; fill(out, h("p", { class: "msg", role: "alert" }, e.message)); });
       } }, "Show");
       return h("li", null, h("span", null, f.name, h("span", { class: "n" }, " · " + size(f.size))), show, out);
@@ -309,7 +317,7 @@
   }
 
   function before(lesson, comments, head, drawProgress) {
-    var filter = { mine: false, type: "", person: "" }, open = null; // open: { id, mode } for reply, edit, delete
+    var filter = { mine: false, type: "", person: "", criterion: 0 }, open = null; // open: { id, mode } for reply, edit, delete
     var draft = drafts[lesson.id] || (drafts[lesson.id] = { type: "Good", criterion: 0, text: "", sec: null });
     var pausedByUs = false;
 
@@ -337,7 +345,10 @@
       if (draft.sec === null) hint();
     }
     var timer = setInterval(tick, 500);
-    leave = function () { clearInterval(timer); player.destroy(); };
+    var shownAt = Date.now();
+    function wake() { if (!document.hidden && Date.now() - shownAt > 20000 && !open) refresh(); } // new comments when the person comes back to this page
+    document.addEventListener("visibilitychange", wake);
+    leave = function () { clearInterval(timer); document.removeEventListener("visibilitychange", wake); player.destroy(); };
 
     // Lesson information
     var tabInfo = h("button", { type: "button", role: "tab", onclick: function () { tab(true); } }, "Overview");
@@ -390,13 +401,14 @@
     }
     var post = h("button", { type: "submit", class: "primary" }, "Post");
     var form = h("form", { class: "inp", onsubmit: function (e) {
-      e.preventDefault(); if (post.disabled) return; post.disabled = true; msg.textContent = "";
-      API.addComment(lesson.id, { type: draft.type, criterion: draft.criterion, text: draft.text, sec: draft.sec === null ? player.time() : draft.sec }).then(function (c) {
-        draft.text = ta.value = ""; draft.sec = null; draft.criterion = 0; f.draw(); ta.blur(); hint();
-        filter.mine = false; filter.type = filter.person = "";
+      e.preventDefault(); if (post.disabled) return; post.disabled = true; post.textContent = "Posting..."; msg.textContent = "";
+      draft.key = draft.key || newKey();
+      API.addComment(lesson.id, { type: draft.type, criterion: draft.criterion, text: draft.text, sec: draft.sec === null ? player.time() : draft.sec, key: draft.key }).then(function (c) {
+        draft.text = ta.value = ""; draft.sec = null; draft.key = null; draft.criterion = 0; f.draw(); ta.blur(); hint();
+        filter.mine = false; filter.type = filter.person = ""; filter.criterion = 0;
         if (pausedByUs) player.play(); pausedByUs = false;
         return reload(c.id);
-      }).catch(function (x) { msg.textContent = x.message; }).then(function () { post.disabled = false; });
+      }).catch(oops).then(function () { post.disabled = false; post.textContent = "Post"; });
     } }, f.row, f.sel, ta, msg,
       h("div", { class: "row" }, post, h("button", { type: "button", class: "text", onclick: function () { draft.sec = player.time(); hint(); } }, "Reset time"), at),
       h("label", { class: "pause" }, pause, "Pause the video while I write"));
@@ -408,9 +420,16 @@
     var fImp = h("button", { type: "button", class: "chip i", onclick: function () { filter.type = filter.type === "Improvement" ? "" : "Improvement"; drawList(); } }, "Improvement");
     var fWho = h("select", { class: "chip", "aria-label": "By person", onchange: function () { filter.person = fWho.value; drawList(); } });
 
+    var fCrit = h("select", { class: "chip", "aria-label": "By criterion", onchange: function () { filter.criterion = +fCrit.value; drawList(); } });
+    var again = h("button", { type: "button", class: "text again", onclick: function () { refresh(); } }, "Refresh");
+
+    function refresh() {
+      if (again.disabled) return; again.disabled = true; again.textContent = "Loading...";
+      API.listComments(lesson.id).then(function () { if (!open) return reload(); }).catch(oops).then(function () { again.disabled = false; again.textContent = "Refresh"; });
+    }
     function reload(showId) {
-      return Promise.all([API.listComments(lesson.id), API.getLesson(lesson.id, true)]).then(function (r) {
-        comments = r[0]; drawProgress(r[1]); tick(); drawList();
+      return Promise.all([API.listComments(lesson.id, true), API.getLesson(lesson.id, true)]).then(function (r) {
+        shownAt = Date.now(); msg.textContent = ""; comments = r[0]; drawProgress(r[1]); tick(); drawList();
         var el = showId && items.querySelector('[data-id="' + showId + '"]');
         if (el) { el.classList.add("new"); items.scrollTop += el.getBoundingClientRect().top - items.getBoundingClientRect().top - 20; }
       });
@@ -420,17 +439,27 @@
       live.forEach(function (c) { if (!seen[c.authorId]) { seen[c.authorId] = 1; people.push([c.authorId, c.mine ? c.author + " (you)" : c.author]); } });
       if (filter.person && !seen[filter.person]) filter.person = "";
       options(fWho, [["", "By person"]].concat(people), filter.person);
+      options(fCrit, [["0", "By criterion"]].concat(criteria.map(function (c) { // how many comments for each criterion
+        function n(type) { return live.filter(function (x) { return x.criterion === c.no && x.type === type; }).length; }
+        return [String(c.no), c.no + " " + c.name + ": " + n("Good") + " Good, " + n("Improvement") + " Improvement"];
+      })), String(filter.criterion));
       fMine.setAttribute("aria-pressed", filter.mine); fGood.setAttribute("aria-pressed", filter.type === "Good"); fImp.setAttribute("aria-pressed", filter.type === "Improvement");
-      var on = filter.mine || filter.type || filter.person;
+      var on = filter.mine || filter.type || filter.person || filter.criterion;
       var shown = comments.filter(function (c) {
-        return !on || (!c.deleted && (!filter.mine || c.mine) && (!filter.type || c.type === filter.type) && (!filter.person || c.authorId === filter.person));
+        return !on || (!c.deleted && (!filter.mine || c.mine) && (!filter.type || c.type === filter.type) && (!filter.person || c.authorId === filter.person) && (!filter.criterion || c.criterion === filter.criterion));
       });
       title.textContent = "Comments (" + (on ? shown.length + " of " + live.length : live.length) + ")";
       fill(items, shown.length ? shown.map(item) : h("p", { class: "empty" }, on ? "No comments match." : "No comments yet. Write the first one."));
     }
     function setOpen(id, mode) { open = open && open.id === id && open.mode === mode ? null : { id: id, mode: mode }; drawList(); var t = items.querySelector(".sub textarea"); if (t) t.focus({ preventScroll: true }); }
     function item(c) {
-      var replies = c.replies.map(function (r) { return h("div", { class: "rep" }, r.text, h("span", { class: "n" }, " · " + (r.mine ? "you" : r.author))); });
+      var replies = c.replies.map(function (r) { 
+        var del = r.mine ? h("button", { type: "button", class: "text", onclick: function () {
+          if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = "Tap again to delete"; return; }
+          del.disabled = true; del.textContent = "Deleting..."; API.deleteReply(lesson.id, r.id).then(function () { return reload(); }).catch(function (x) { oops(x); drawList(); });
+        } }, "Delete") : null;
+        return h("div", { class: "rep" }, r.text, h("span", { class: "n" }, " · " + (r.mine ? "you" : r.author)), del ? " " : null, del);
+      });
       if (c.deleted) return h("div", { class: "cm", "data-id": c.id }, h("span", { class: "n" }, "This comment was deleted."), replies);
       var cr = criterion(c.criterion), mode = open && open.id === c.id ? open.mode : "";
       if (mode === "edit") return h("div", { class: "cm", "data-id": c.id }, editor(c), replies);
@@ -440,36 +469,50 @@
           h("span", { class: "cb " + (c.type === "Good" ? "g" : "i"), title: wording(cr, c.type) }, c.type + " · " + c.criterion),
           h("span", { class: "tx" }, c.text), h("span", { class: "n" }, " · " + (c.mine ? "you" : c.author) + (c.edited ? " · edited" : ""))),
         h("div", { class: "b" },
-          h("button", { type: "button", class: c.liked ? "liked" : "", "aria-pressed": c.liked, "aria-label": "Like, " + c.likes, onclick: function () { API.toggleLike(c.id).then(function () { return reload(); }).catch(oops); } }, "👍 " + c.likes),
+          h("button", { type: "button", class: "like" + (c.liked ? " liked" : ""), "aria-pressed": c.liked, "aria-label": "Like, " + c.likes, onclick: function () { like(c); } }, "👍 " + c.likes),
           h("button", { type: "button", onclick: function () { setOpen(c.id, "reply"); } }, "Reply"),
           c.mine ? h("button", { type: "button", onclick: function () { setOpen(c.id, "edit"); } }, "Edit") : null,
           c.mine ? h("button", { type: "button", onclick: function () { setOpen(c.id, "delete"); } }, "Delete") : null),
         mode === "delete" ? h("div", { class: "sub row" }, "Delete this comment?",
-          h("button", { type: "button", class: "danger", onclick: function () { API.deleteComment(c.id).then(function () { open = null; return reload(); }).catch(oops); } }, "Delete"),
+          h("button", { type: "button", class: "danger", onclick: function (e) {
+            e.target.disabled = true; e.target.textContent = "Deleting...";
+            API.deleteComment(lesson.id, c.id).then(function () { open = null; return reload(); }).catch(function (x) { oops(x); drawList(); });
+          } }, "Delete"),
           h("button", { type: "button", class: "text", onclick: function () { open = null; drawList(); } }, "Cancel")) : null,
         replies, mode === "reply" ? replier(c) : null);
     }
+    function like(c) { // shown at once; the answer from the back end comes later
+      if (c.busy) return; c.busy = true;
+      c.liked = !c.liked; c.likes += c.liked ? 1 : -1; drawLikes(c);
+      API.setLike(lesson.id, c.id, c.liked).then(function () { if (!open) return reload(); }).catch(function (x) { c.liked = !c.liked; c.likes += c.liked ? 1 : -1; oops(x); drawLikes(c); }).then(function () { c.busy = false; });
+    }
+    function drawLikes(c) {
+      var b = items.querySelector('[data-id="' + c.id + '"] .like'); if (!b) return;
+      b.classList.toggle("liked", c.liked); b.setAttribute("aria-pressed", c.liked); b.setAttribute("aria-label", "Like, " + c.likes); b.textContent = "👍 " + c.likes;
+    }
     function subForm(t, label, extra, send) {
-      var m = h("p", { class: "msg", role: "alert" });
+      var m = h("p", { class: "msg", role: "alert" }), go = h("button", { type: "submit", class: "primary" }, label);
       return h("form", { class: "sub", onsubmit: function (e) {
-        e.preventDefault(); send().then(function () { open = null; return reload(); }).catch(function (x) { m.textContent = x.message; });
-      } }, extra, t, m, h("div", { class: "row" }, h("button", { type: "submit", class: "primary" }, label),
+        e.preventDefault(); if (go.disabled) return; go.disabled = true; go.textContent = "Saving..."; m.textContent = "";
+        send().then(function () { open = null; return reload(); }).catch(function (x) { if (x.code === "LOGIN") return problem(x); m.textContent = x.message; go.disabled = false; go.textContent = label; });
+      } }, extra, t, m, h("div", { class: "row" }, go,
         h("button", { type: "button", class: "text", onclick: function () { open = null; drawList(); } }, "Cancel")));
     }
     function replier(c) {
       var t = h("textarea", { rows: "2", maxlength: "1000", "aria-label": "Reply", placeholder: "Write a reply..." });
-      return subForm(t, "Reply", null, function () { return API.addReply(c.id, t.value); });
+      var key = newKey();
+      return subForm(t, "Reply", null, function () { return API.addReply(lesson.id, c.id, t.value, key); });
     }
     function editor(c) {
       var val = { type: c.type, criterion: c.criterion }, ef = fields(val), t = h("textarea", { rows: "3", maxlength: "1000", "aria-label": "Comment", value: c.text });
-      return subForm(t, "Save", [ef.row, ef.sel], function () { return API.editComment(c.id, { type: val.type, criterion: val.criterion, text: t.value }); });
+      return subForm(t, "Save", [ef.row, ef.sel], function () { return API.editComment(lesson.id, c.id, { type: val.type, criterion: val.criterion, text: t.value }); });
     }
-    function oops(x) { msg.textContent = x.message; }
+    function oops(x) { if (x.code === "LOGIN") return problem(x); msg.textContent = x.message; }
 
     hint(); drawList();
     fill(root, head, sampleBar(), h("main", { class: "lesson" },
       h("div", { class: "left" }, h("div", { class: "video" }, box, h("div", { class: "ctl" }, line, now, " · white marks = comments"), warn), info),
-      h("div", { class: "side" }, h("section", { class: "list" }, title, h("div", { class: "chips" }, fMine, fGood, fImp, fWho), items), form)));
+      h("div", { class: "side" }, h("section", { class: "list" }, h("div", { class: "listtop" }, title, API.hasLogin ? again : null), h("div", { class: "chips" }, fMine, fGood, fImp, fWho, fCrit), items), form)));
   }
 
   // ---------- Login ----------

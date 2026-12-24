@@ -24,7 +24,11 @@ var SHEETS = {
 var BOX_SHEETS = {
   Lessons: ["lesson_id", "school_id", "theme", "teacher_id", "subject", "grade_class", "lesson_date", "youtube_id", "cpd_date", "criteria_set", "criteria_version",
     "aim", "focus_point", "state", "state_on", "created_by", "created_at", "updated_by", "updated_at", "teacher_name"], // teacher_name: typed by hand, for a teacher with no account
-  LessonFiles: ["file_id", "lesson_id", "drive_id", "name", "type", "size", "added_by", "added_at"]
+  LessonFiles: ["file_id", "lesson_id", "drive_id", "name", "type", "size", "added_by", "added_at"],
+  // Rows of these three are never removed: many people write at the same time, so row numbers must not move.
+  Comments: ["lesson_id", "comment_id", "video_time", "criterion_no", "polarity", "text", "author", "created_at", "edited_at", "deleted", "criteria_set", "criteria_version"],
+  Replies: ["lesson_id", "reply_id", "parent_comment_id", "text", "author", "created_at", "deleted"],
+  Reactions: ["lesson_id", "comment_id", "user", "created_at", "removed"]
 };
 var FIRST_SETTINGS = [
   ["app_url", "https://toh-kin.github.io/co-learning-plus/", "Address of the app, used in emails"],
@@ -44,6 +48,13 @@ var ACTIONS = {
   listLessons: { role: "Participant", run: listLessons_ },
   getLesson: { role: "Participant", run: function (p, user) { return lessonView_(findLesson_(user, p.id), user, true); } },
   getFile: { role: "Participant", run: getFile_ },
+  listComments: { role: "Participant", run: function (p, user) { return comments_(findLesson_(user, p.id), user); } },
+  addComment: { role: "Participant", run: addComment_ },
+  editComment: { role: "Participant", run: editComment_ },
+  deleteComment: { role: "Participant", run: deleteComment_ },
+  setLike: { role: "Participant", run: setLike_ },
+  addReply: { role: "Participant", run: addReply_ },
+  deleteReply: { role: "Participant", run: deleteReply_ },
   lessonForm: { role: "School Admin", run: lessonForm_ },
   saveLesson: { role: "School Admin", run: saveLesson_ },
   setState: { role: "School Admin", run: setState_ },
@@ -219,7 +230,8 @@ function lessonView_(l, user, full) {
   var v = {
     id: l.lesson_id, theme: String(l.theme), subject: String(l.subject), grade: String(l.grade_class), teacher: teacher ? String(teacher.name) : String(l.teacher_name || ""), school: school ? String(school.name) : "",
     video: String(l.youtube_id), focus: String(l.focus_point), aim: String(l.aim), lessonDate: dateText_(l.lesson_date), cpdDate: cpd,
-    days: cpd ? dayNumber_(cpd) - dayNumber_(today_()) : null, state: state === "Report" && !manage ? "Done" : state, canManage: manage
+    days: cpd ? dayNumber_(cpd) - dayNumber_(today_()) : null, state: state === "Report" && !manage ? "Done" : state, canManage: manage,
+    progress: { commented: rows_(l.box + "/Comments").some(function (c) { return c.lesson_id === l.lesson_id && isMine_(c, user) && !isOff_(c.deleted); }), joined: false, reflected: false }
   };
   if (manage) { v.schoolId = String(l.school_id); v.teacherId = String(l.teacher_id); v.teacherName = String(l.teacher_name || ""); v.stateByHand = ["Before", "Discussion", "Reflection"].indexOf(l.state) > -1 && l.state === state; }
   if (full) v.files = rows_(l.box + "/LessonFiles").filter(function (f) { return f.lesson_id === l.lesson_id; })
@@ -362,6 +374,95 @@ function deleteFile_(p, user) {
     removeRows_(l.box + "/LessonFiles", function (r) { return r.file_id === f.file_id; });
     return lessonView_(l, user, true).files;
   });
+}
+
+// ---------- Comments, replies and likes. Everyone who can see the lesson can write; only the writer can edit or delete. ----------
+// No lock here: new rows are added in one step by Google, and rows never move.
+function isMine_(row, user) { return String(row.author) === String(user.user_id); }
+function isOff_(v) { return v === true || String(v).toUpperCase() === "TRUE"; }
+function comments_(l, user) {
+  var names = {};
+  rows_("Users").forEach(function (u) { names[u.user_id] = String(u.name); });
+  function here(r) { return r.lesson_id === l.lesson_id; }
+  function name(r) { return names[r.author] || "Unknown"; }
+  var replies = rows_(l.box + "/Replies").filter(function (r) { return here(r) && !isOff_(r.deleted); });
+  var likes = {}; // comment -> people, so that nobody counts twice
+  rows_(l.box + "/Reactions").filter(here).forEach(function (r) { (likes[r.comment_id] = likes[r.comment_id] || {})[r.user] = !isOff_(r.removed); });
+  return rows_(l.box + "/Comments").filter(here).map(function (c) {
+    var who = likes[c.comment_id] || {}, off = isOff_(c.deleted);
+    return {
+      id: c.comment_id, sec: Number(c.video_time) || 0, criterion: Number(c.criterion_no), type: c.polarity === "Good" ? "Good" : "Improvement", deleted: off, edited: c.edited_at !== "",
+      text: off ? "" : String(c.text), authorId: off ? "" : String(c.author), author: off ? "" : name(c), mine: !off && isMine_(c, user),
+      likes: Object.keys(who).filter(function (k) { return who[k]; }).length, liked: !!who[user.user_id],
+      replies: replies.filter(function (r) { return r.parent_comment_id === c.comment_id; }).map(function (r) { return { id: r.reply_id, text: String(r.text), author: name(r), mine: isMine_(r, user) }; })
+    };
+  }).filter(function (c) { return !c.deleted || c.replies.length; }).sort(function (a, b) { return a.sec - b.sec; });
+}
+function longText_(v) { return String(v === undefined || v === null ? "" : v).replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 1000); }
+// The screen sends the same key again when it did not get an answer, so a comment is not saved twice.
+function keyId_(prefix, key, name, column, user) {
+  if (!/^[a-z0-9]{12,24}$/.test(String(key))) return { id: newId_(prefix) };
+  var id = prefix + "-" + key, old = rows_(name).filter(function (r) { return r[column] === id; })[0];
+  return !old ? { id: id } : isMine_(old, user) ? { id: id, saved: true } : { id: newId_(prefix) };
+}
+function checkComment_(p, l) {
+  if (p.type !== "Good" && p.type !== "Improvement") fail_("BAD_INPUT", "Choose Good or Improvement.");
+  if (!rows_("Criteria").some(function (c) { return isActive_(c) && Number(c.no) === Number(p.criterion); })) fail_("BAD_INPUT", "Choose a criterion.");
+  var text = longText_(p.text);
+  if (!text) fail_("BAD_INPUT", "Write a comment first.");
+  return { criterion_no: Number(p.criterion), polarity: p.type, text: plain_(text) };
+}
+function findComment_(l, id) {
+  var c = rows_(l.box + "/Comments").filter(function (r) { return r.lesson_id === l.lesson_id && r.comment_id === id && !isOff_(r.deleted); })[0];
+  if (!c) fail_("NOT_FOUND", "This comment was deleted.");
+  return c;
+}
+function myComment_(l, id, user) {
+  var c = findComment_(l, id);
+  if (!isMine_(c, user)) fail_("NO_ACCESS", "You can only change your own comments.");
+  return c;
+}
+function addComment_(p, user) {
+  var l = findLesson_(user, p.id), v = checkComment_(p, l), sheet = l.box + "/Comments", key = keyId_("C", p.key, sheet, "comment_id", user), c = currentCriteria_();
+  if (!key.saved) {
+    v.lesson_id = l.lesson_id; v.comment_id = key.id; v.video_time = Math.min(86400, Math.max(0, Math.floor(Number(p.sec) || 0)));
+    v.author = user.user_id; v.created_at = new Date(); v.criteria_set = c.set_id; v.criteria_version = c.version;
+    append_(sheet, v);
+  }
+  return { id: key.id, comments: comments_(l, user) };
+}
+function editComment_(p, user) {
+  var l = findLesson_(user, p.id), c = myComment_(l, p.commentId, user), v = checkComment_(p, l);
+  v.edited_at = new Date();
+  update_(l.box + "/Comments", c, v);
+  return { id: c.comment_id, comments: comments_(l, user) };
+}
+function deleteComment_(p, user) {
+  var l = findLesson_(user, p.id), c = myComment_(l, p.commentId, user);
+  set_(l.box + "/Comments", c, "deleted", true);
+  return { comments: comments_(l, user) };
+}
+function setLike_(p, user) {
+  var l = findLesson_(user, p.id), c = findComment_(l, p.commentId), sheet = l.box + "/Reactions";
+  var mine = rows_(sheet).filter(function (r) { return r.comment_id === c.comment_id && String(r.user) === String(user.user_id); });
+  if (mine.length) mine.forEach(function (r) { if (isOff_(r.removed) === !!p.on) set_(sheet, r, "removed", !p.on); });
+  else if (p.on) append_(sheet, { lesson_id: l.lesson_id, comment_id: c.comment_id, user: user.user_id, created_at: new Date() });
+  return { id: c.comment_id, comments: comments_(l, user) };
+}
+function addReply_(p, user) {
+  var l = findLesson_(user, p.id), c = findComment_(l, p.commentId), text = longText_(p.text), sheet = l.box + "/Replies";
+  if (!text) fail_("BAD_INPUT", "Write a reply first.");
+  var key = keyId_("R", p.key, sheet, "reply_id", user);
+  if (!key.saved) append_(sheet, { lesson_id: l.lesson_id, reply_id: key.id, parent_comment_id: c.comment_id, text: plain_(text), author: user.user_id, created_at: new Date() });
+  return { id: c.comment_id, comments: comments_(l, user) };
+}
+function deleteReply_(p, user) {
+  var l = findLesson_(user, p.id), sheet = l.box + "/Replies";
+  var r = rows_(sheet).filter(function (x) { return x.lesson_id === l.lesson_id && x.reply_id === p.replyId && !isOff_(x.deleted); })[0];
+  if (!r) fail_("NOT_FOUND", "This reply was deleted.");
+  if (!isMine_(r, user)) fail_("NO_ACCESS", "You can only change your own replies.");
+  set_(sheet, r, "deleted", true);
+  return { comments: comments_(l, user) };
 }
 
 // ---------- Registration (Google Form). The form does not prove who owns an email: the login code does. ----------
