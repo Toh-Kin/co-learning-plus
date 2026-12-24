@@ -72,7 +72,7 @@
         fill(grid, rows.length ? rows.map(card) : h("p", { class: "empty" }, lessons.length ? "No lessons here." : "No lessons yet."));
       }
       draw();
-      fill(root, h("header", { class: "top hometop" }, h("strong", { class: "brand" }, APP), h("div", { class: "row whoami" }, h("span", { class: "prog" }, me.name), me.role ? h("span", { class: "tag role" }, me.role) : null,
+      fill(root, h("header", { class: "top hometop" }, h("strong", { class: "brand" }, APP), h("div", { class: "row whoami" }, h("span", { class: "prog" }, me.name), me.role ? h("span", { class: "tag role" }, me.role + (me.category ? " · " + me.category : "")) : null,
         API.hasLogin ? h("button", { type: "button", class: "text", onclick: function () { API.logout(); drafts = {}; try { sessionStorage.removeItem("clp-answers"); } catch (e) {} me = null; showLogin(); } }, "Log out") : null)), sampleBar(),
         h("main", { class: "listpage" }, h("h1", { class: "sr" }, "Lessons"), h("div", { class: "tools" }, boxPicker(), sort, state,
           me.canCreate ? h("a", { class: "add", href: "#/new" }, "+ New lesson") : null, note), grid));
@@ -237,9 +237,10 @@
   }
   // Who has commented, joined and reflected. Looks again every 30 seconds while the page is on the screen.
   function participantBox(lesson) {
-    var data = null, school = "", gone = false, busyId = "", loading = false;
+    var data = null, school = "", kind = "", gone = false, busyId = "", loading = false;
     var sum = h("p", { class: "small", role: "status" }, "Loading..."), err = h("p", { class: "msg", role: "alert" }), table = h("div", { class: "scroll" });
     var pick = h("select", { "aria-label": "School", hidden: true, onchange: function () { school = pick.value; draw(); } });
+    var kinds = h("select", { "aria-label": "Category", hidden: true, onchange: function () { kind = kinds.value; draw(); } });
     var again = h("button", { type: "button", class: "text", onclick: load }, "Refresh");
     function show(d) { if (gone) return; data = d; err.textContent = ""; draw(); }
     function failed(x) { if (gone) return; if (x.code === "LOGIN") return problem(x); err.textContent = x.message; if (!data) sum.textContent = ""; }
@@ -254,19 +255,21 @@
     function draw() {
       var schools = data.people.map(function (p) { return p.school; }).filter(function (s, i, a) { return a.indexOf(s) === i; }).sort();
       pick.hidden = schools.length < 2; if (document.activeElement !== pick) options(pick, [["", "All schools"]].concat(schools.map(function (s) { return [s, s]; })), school);
-      var rows = data.people.filter(function (p) { return !school || p.school === school; });
+      var rows = data.people.filter(function (p) { return (!school || p.school === school) && (!kind || (p.category || "none") === kind); });
+      var used = data.people.map(function (p) { return p.category || "none"; }).filter(function (s, i, a) { return a.indexOf(s) === i; }).sort();
+      kinds.hidden = used.length < 2; if (document.activeElement !== kinds) options(kinds, [["", "All categories"]].concat(used.map(function (s) { return [s, s === "none" ? "No category" : s]; })), kind);
       function n(test) { return rows.filter(test).length + " / " + rows.length; }
       sum.textContent = "Commented " + n(function (p) { return p.comments; }) + "  ·  Joined " + n(function (p) { return p.joined; }) + "  ·  Reflected " + n(function (p) { return p.reflected; });
       fill(table, rows.length ? h("table", null, h("thead", null, h("tr", null, ["Name", "Comments", "Joined", "Reflection"].map(function (x) { return h("th", { scope: "col" }, x); }))),
         h("tbody", null, rows.map(function (p) {
           function button(text, to) { return h("button", { type: "button", class: "text", disabled: !!busyId, "aria-label": text + ": " + p.name, onclick: function () { mark(p, to); } }, busyId === p.id ? "Saving..." : text); }
-          return h("tr", null, h("th", { scope: "row" }, p.name, schools.length > 1 && !school ? h("span", { class: "n" }, p.school) : null), h("td", { class: p.comments ? "yes" : "no" }, p.comments),
+          return h("tr", null, h("th", { scope: "row" }, p.name, h("span", { class: "n" }, [schools.length > 1 && !school ? p.school : "", kind ? "" : p.category].filter(Boolean).join(" · "))), h("td", { class: p.comments ? "yes" : "no" }, p.comments),
             h("td", null, p.joined ? [h("span", { class: "yes" }, "✓"), p.group ? h("span", { class: "n" }, " Group " + p.group) : null, p.marked && data.open ? [" ", button("Undo", false)] : null] : data.open ? button("Mark as joined", true) : h("span", { class: "no" }, "—")),
             h("td", null, p.reflected ? h("span", { class: "yes" }, "✓") : h("span", { class: "no" }, "—")));
         }))) : h("p", { class: "small" }, "No participants yet."));
     }
     var timer = setInterval(function () { if (!document.hidden) load(); }, 30000); load();
-    return { el: h("section", { class: "box" }, h("div", { class: "listtop" }, h("h2", null, "Participants"), again), sum, pick, err, table), stop: function () { gone = true; clearInterval(timer); } };
+    return { el: h("section", { class: "box" }, h("div", { class: "listtop" }, h("h2", null, "Participants"), again), sum, h("div", { class: "row" }, pick, kinds), err, table), stop: function () { gone = true; clearInterval(timer); } };
   }
 
   // ---------- Report: check the data, copy the text for an AI, paste its answer, review and export ----------
@@ -373,6 +376,7 @@
     }
     // Everything in the report, once for the screen and once for Word.
     function people() { var n = d.counts; return n.participants + (n.participants === 1 ? " participant" : " participants") + " · " + n.commented + " commented · " + n.joined + " joined · " + n.reflected + " reflected"; }
+    function kindsLine() { var a = d.counts.categories || []; return a.length > 1 || (a[0] && a[0].name !== "Other") ? a.map(function (k) { return k.name + ": " + k.n; }).join(" · ") : ""; }
     function under() { return [lesson.school, lesson.subject + " " + lesson.grade, lesson.teacher ? "Teacher: " + lesson.teacher : "", lesson.cpdDate ? "CPD " + day(lesson.cpdDate) + " " + lesson.cpdDate.getFullYear() : ""].filter(Boolean).join(" · "); }
     function numbers() {
       var f = d.criteria.filter(function (c) { return c.focus; }).sort(function (a, b) { return b.focus - a.focus; }).map(function (c) { return c.no + " " + c.name + " (" + c.focus + ")"; });
@@ -380,7 +384,7 @@
     }
     function reflectionTitle() { return "Reflection summary" + (d.scope === "school" && d.counts.reflected > d.counts.fromSchool ? " (" + (d.school || "one school") + " only)" : ""); }
     function word() {
-      var c = v.content, b = [["title", "CPD report: " + lesson.theme], ["small", under()], ["h", "Participation"], ["p", people()], ["h", "Comments by criterion"],
+      var c = v.content, b = [["title", "CPD report: " + lesson.theme], ["small", under()], ["h", "Participation"], ["p", people() + (kindsLine() ? "\n" + kindsLine() : "")], ["h", "Comments by criterion"],
         ["table", [["Criterion", "Good", "Improvement"]].concat(d.criteria.map(function (x) { return [x.no + " " + x.name, x.good, x.improvement]; })), [5300, 1900, 2100]]];
       c.criteria.forEach(function (x) { if (!x.strengths && !x.improvements) return; b.push(["h", "Themes: criterion " + short(x.no)]); if (x.strengths) b.push(["p", x.strengths, "Strengths:"]); if (x.improvements) b.push(["p", x.improvements, "To improve:"]); });
       b.push(["h", "Discussion summary"], ["p", c.discussion || "No data."], ["h", reflectionTitle()], ["p", c.reflection || "No data."]); numbers().forEach(function (t) { b.push(["p", t]); });
@@ -423,7 +427,7 @@
       if (d.saved && lesson.state === "Report") finish();
       var sys = function () { return h("span", { class: "from" }, "from system"); };
       return h("div", { class: "paper" }, h("section", { class: "box" }, h("h1", null, "CPD report: " + lesson.theme), h("p", { class: "small" }, under()),
-        h("h3", null, "Participation", sys()), h("p", null, people()), h("h3", null, "Comments by criterion", sys()), counts(),
+        h("h3", null, "Participation", sys()), h("p", null, people()), kindsLine() ? h("p", null, kindsLine()) : null, h("h3", null, "Comments by criterion", sys()), counts(),
         c.criteria.map(function (x) { return draft("Themes: criterion " + short(x.no), [["Strengths:", function () { return x.strengths; }, function (t) { x.strengths = t; }, 1500], ["To improve:", function () { return x.improvements; }, function (t) { x.improvements = t; }, 1500]]); }),
         draft("Discussion summary", [["", function () { return c.discussion; }, function (t) { c.discussion = t; }]]), draft(reflectionTitle(), [["", function () { return c.reflection; }, function (t) { c.reflection = t; }]]),
         numbers().length ? [h("h3", null, "Reflection numbers", sys()), numbers().map(function (t) { return h("p", null, t); })] : null,

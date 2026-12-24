@@ -2,6 +2,7 @@
 // Run: node tests/dev-server.js   then open http://127.0.0.1:8124 (users: see addSamples in fake-google.js)
 const http = require("http"), fs = require("fs"), path = require("path"), f = require("./fake-google")();
 f.g.setup(); f.addSamples(); f.g.reset_(); f.g.setup();
+{ const d = f.sheet("Users").data, c = d[0].indexOf("category"); [["c.mugisha", "Student Teacher"], ["a.mukamana", "TTC Tutor"]].forEach(([n, v]) => { const r = d.find(x => String(x[1]).startsWith(n)); while (r.length <= c) r.push(""); r[c] = v; }); }
 let delay = 0;
 const root = path.join(__dirname, ".."), types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 http.createServer((q, r) => {

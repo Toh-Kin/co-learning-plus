@@ -18,7 +18,7 @@ test("setup can run twice and keeps the data", () => {
 });
 test("login works, email case and spaces do not matter", () => {
   const f = ready(), d = login(f, " C.Mugisha@Example.com ");
-  assert.deepEqual(d.me, { id: "U-1", name: "C. Mugisha", role: "Participant", school: "Demo TTC", boxId: "BOX1", canCreate: false });
+  assert.deepEqual(d.me, { id: "U-1", name: "C. Mugisha", role: "Participant", category: "", school: "Demo TTC", boxId: "BOX1", canCreate: false });
   assert.equal(d.criteria.length, 7);
   assert.equal(f.call("start", {}, d.token).data.me.id, "U-1");
   assert.equal(f.mails[0].to, "c.mugisha@example.com");
