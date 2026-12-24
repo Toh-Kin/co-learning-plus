@@ -56,3 +56,10 @@ test("the mark for the discussion changes with answers, questions and the status
   const { do: d, q, group } = lesson(1), t = () => ok(d("part2", "news")); let last = t(); const next = w => { const n = t(); assert.notEqual(n.talk, last.talk, w); assert.equal(n.mark, last.mark); last = n; };
   group("part", 1); assert.equal(t().talk, last.talk); ok(d("part", "saveAnswer", { gq: q[0], group: 1, rev: 0, text: "x" })); next("answer"); ok(d("amb", "saveQuestions", { questions: [{ id: q[0], text: "z" }], known: q })); next("questions"); ok(d("sa", "setState", { state: "Reflection" })); next("status");
 });
+test("one call brings the whole lesson page, with the same rights as the single calls", () => {
+  const { do: d, call, q, group, id } = lesson(1); group("part", 1); ok(d("part", "saveAnswer", { gq: q[0], group: 1, rev: 0, text: "hidden text" })); ok(d("part", "addComment", { type: "Good", criterion: 1, text: "c", sec: 1 }));
+  for (const w of ["part", "part2", "amb", "sa"]) { const p = ok(d(w, "openLesson")); assert.deepEqual(p.lesson, ok(d(w, "getLesson"))); assert.deepEqual(p.comments, ok(d(w, "listComments"))); assert.deepEqual(p.talk, ok(d(w, "getDiscussion"))); assert.deepEqual(p.marks, ok(d(w, "news"))); }
+  assert.ok(!JSON.stringify(ok(d("part2", "openLesson"))).includes("hidden text")); no(d("other", "openLesson"), "NOT_FOUND"); no(d("nobody", "openLesson"), "LOGIN");
+  const s = ok(call("part", "start", { lessonId: id })); assert.equal(s.page.lesson.id, id); assert.equal(s.me.name, "part"); assert.deepEqual(ok(call("part", "start", { list: true })).lessons, ok(call("part", "listLessons", {})));
+  const o = ok(call("other", "start", { lessonId: id })); assert.equal(o.page, undefined); assert.equal(o.me.name, "other"); assert.equal(ok(call("noSchool", "start", { list: true })).lessons, undefined); no(call("nobody", "start", { lessonId: id }), "LOGIN");
+});

@@ -44,7 +44,8 @@ var MAX_FILES = 6, MAX_FILE_MB = 5, MAX_QUESTIONS = 5, GROUPS = 10;
 var ACTIONS = {
   requestCode: { run: requestCode_ },
   verifyCode: { run: verifyCode_ },
-  start: { role: "Participant", run: function (p, user) { return startData_(user); } },
+  start: { role: "Participant", run: start_ },
+  openLesson: { role: "Participant", run: openLesson_ },
   logout: { role: "Participant", run: logout_ },
   getBox: { role: "Participant", run: function (p, user) { return boxView_(requireBox_(user, p.boxId)); } },
   listBoxes: { role: "Admin", run: function () { return rows_("Boxes").filter(isActive_).map(boxView_); } },
@@ -186,6 +187,19 @@ function logout_(p, user, token) {
   return true;
 }
 
+// Every call takes one or two seconds, whatever it does. So one call brings all that the first screen needs.
+function start_(p, user) {
+  var out = startData_(user);
+  try {
+    if (p.lessonId) out.page = openLesson_({ id: p.lessonId }, user);
+    else if (p.list) out.lessons = listLessons_({ boxId: p.boxId }, user);
+  } catch (e) { if (!e.code) throw e; } // the screen asks again by itself and shows the message
+  return out;
+}
+function openLesson_(p, user) {
+  var l = findLesson_(user, p.id), marks = marks_(l.lesson_id); // the marks first: a change made while reading is noticed later
+  return { marks: marks, lesson: lessonView_(l, user, true), comments: comments_(l, user), talk: discussion_(l, user) };
+}
 function startData_(user) {
   var school = schoolOf_(user);
   return {
@@ -420,7 +434,11 @@ function news_(p, user, token) {
     findLesson_(requireRole_(requireUser_(token), "Participant"), id);
     cache.put(pass, "1", 60);
   }
-  return { mark: cache.get("mark:" + id) || "", talk: cache.get("talk:" + id) || "" };
+  return marks_(id);
+}
+function marks_(id) {
+  var got = CacheService.getScriptCache().getAll(["mark:" + id, "talk:" + id]);
+  return { mark: got["mark:" + id] || "", talk: got["talk:" + id] || "" };
 }
 function changed_(l, user) { // after every change; returns the new list
   SpreadsheetApp.flush(); // first the sheet, then the mark: whoever sees the mark also finds the change

@@ -49,7 +49,7 @@ module.exports = function () {
     console: { log: m => logs.push(m), error: m => errors.push(String(m)) },
     SpreadsheetApp: { create: () => { const id = "book" + (Object.keys(books).length + 1); return (books[id] = Book(id)); }, openById: id => books[id], flush() {}, newDataValidation: () => rule },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
-    CacheService: { getScriptCache: () => ({ get: k => cache[k] && cache[k].until > now() ? cache[k].v : null, put: (k, v, s) => { cache[k] = { v, until: now() + s * 1000 }; }, remove: k => { delete cache[k]; } }) },
+    CacheService: { getScriptCache: () => ({ get: k => cache[k] && cache[k].until > now() ? cache[k].v : null, put: (k, v, s) => { cache[k] = { v, until: now() + s * 1000 }; }, remove: k => { delete cache[k]; }, getAll: ks => Object.fromEntries(ks.filter(k => cache[k] && cache[k].until > now()).map(k => [k, cache[k].v])) }) },
     LockService: { getScriptLock: () => ({ tryLock: () => !state.locked, releaseLock() {} }) },
     MailApp: { getRemainingDailyQuota: () => state.quota, sendEmail: m => mails.push(m) },
     FormApp: { DestinationType: { SPREADSHEET: 1 }, create: () => { form.made++; return formApi; }, openById: () => formApi, createTextValidation: () => chain({}) },

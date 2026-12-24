@@ -2,14 +2,16 @@
 // Run: node tests/dev-server.js   then open http://127.0.0.1:8124 (users: see addSamples in fake-google.js)
 const http = require("http"), fs = require("fs"), path = require("path"), f = require("./fake-google")();
 f.g.setup(); f.addSamples(); f.g.reset_(); f.g.setup();
+let delay = 0;
 const root = path.join(__dirname, ".."), types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 http.createServer((q, r) => {
   const url = decodeURIComponent(q.url.split("?")[0]);
+  if (url === "/delay") { delay = +q.url.split("?")[1] || 0; return r.end("Answers now take " + delay + " ms"); } // /delay?2500 is like the real one
   if (url === "/api" && q.method === "POST") {
     let b = ""; q.on("data", d => b += d).on("end", () => {
       const n = f.mails.length, out = f.raw(b);
       if (f.mails.length > n) console.log(f.mails.at(-1).to + ": " + f.mails.at(-1).body.split("\n")[0]);
-      r.setHeader("Content-Type", "application/json"); r.end(JSON.stringify(out));
+      r.setHeader("Content-Type", "application/json"); setTimeout(() => r.end(JSON.stringify(out)), delay);
     });
     return;
   }

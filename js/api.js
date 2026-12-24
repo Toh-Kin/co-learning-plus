@@ -5,7 +5,30 @@ window.CLP_API = (function () {
   "use strict";
   var URL = window.CLP_CONFIG.API_URL, TOKEN = "clp-token", token = null;
   try { token = localStorage.getItem(TOKEN); } catch (e) {}
-  function keep(t) { token = t; try { if (t) localStorage.setItem(TOKEN, t); else localStorage.removeItem(TOKEN); } catch (e) {} }
+  function keep(t) { token = t; try { if (t) localStorage.setItem(TOKEN, t); else { localStorage.removeItem(TOKEN); localStorage.removeItem(STORE); } } catch (e) {} if (!t) { store = { pages: {}, lists: {} }; pages = {}; lists = {}; } }
+
+  // What this device has already received, so that a screen appears at once and is brought up to date a moment later.
+  // It is deleted when the person logs out or when the login ends.
+  var STORE = "clp-kept", store = { pages: {}, lists: {} }, pages = {}, lists = {}; // store: as text on the device; pages, lists: in use now
+  try { var k0 = token && JSON.parse(localStorage.getItem(STORE)); if (k0 && k0.pages && k0.lists) store = k0; } catch (e) {}
+  function write() {
+    var ids = Object.keys(store.pages).sort(function (a, b) { return store.pages[b].at - store.pages[a].at; });
+    ids.slice(8).forEach(function (id) { delete store.pages[id]; });
+    try { if (token) localStorage.setItem(STORE, JSON.stringify(store)); } catch (e) {}
+  }
+  function copy(v) { return JSON.parse(JSON.stringify(v)); }
+  function info(l) { var c = copy(l); delete c.progress; return JSON.stringify(c); }
+  function gotPage(d, at) {
+    var id = d.lesson.id;
+    if (at) { store.pages[id] = copy(d); store.pages[id].at = at; write(); }
+    d.info = info(d.lesson); d.lesson = realLesson(d.lesson); d.at = at || 0;
+    latest[id] = d.comments; return pages[id] = d;
+  }
+  function gotList(boxId, a, at) {
+    if (at) { store.lists[boxId || ""] = copy(a); write(); }
+    return lists[boxId || ""] = { at: at || 0, text: JSON.stringify(a), lessons: a.map(realLesson) };
+  }
+  function changedLesson(id) { if (pages[id]) pages[id].at = 0; Object.keys(lists).forEach(function (b) { lists[b].at = 0; }); }
 
   // text/plain keeps the browser from sending a pre-check that Apps Script cannot answer.
   // The token goes in the body, never in the address.
@@ -30,6 +53,8 @@ window.CLP_API = (function () {
   }
   function received(lessonId, comments) {
     latest[lessonId] = comments;
+    if (pages[lessonId]) pages[lessonId].comments = comments;
+    if (store.pages[lessonId]) { store.pages[lessonId].comments = comments; write(); }
     if (seen[lessonId]) seen[lessonId].progress.commented = comments.some(function (c) { return c.mine && !c.deleted; });
     return comments;
   }
@@ -37,6 +62,13 @@ window.CLP_API = (function () {
   function change(action, lessonId, p) {
     p.id = lessonId;
     return call(action, p).then(function (d) { received(lessonId, d.comments); return { id: d.id }; });
+  }
+
+  function talked(lessonId, d) {
+    if (seen[lessonId]) seen[lessonId].progress.joined = d.me.joined;
+    if (pages[lessonId]) pages[lessonId].talk = d;
+    if (store.pages[lessonId]) { store.pages[lessonId].talk = d; write(); }
+    return d;
   }
 
   var KEY = "clp-sample-v1", S = window.CLP_SAMPLE, db = load();
@@ -82,19 +114,34 @@ window.CLP_API = (function () {
     hasLogin: !!URL,
     loggedIn: function () { return !URL || !!token; },
     requestCode: function (email) { return call("requestCode", { email: email }); },
-    verifyCode: function (email, code) { return call("verifyCode", { email: email, code: code }).then(function (d) { keep(d.token); return d; }); },
+    verifyCode: function (email, code) { return call("verifyCode", { email: email, code: code }).then(function (d) { keep(null); keep(d.token); d.token = undefined; store.start = d; write(); return d; }); },
     logout: function () { var p = call("logout"); keep(null); return p.catch(function () {}); }, // this device forgets the login even without internet
-    start: function () {
-      return URL ? call("start") : done({ me: { id: S.me, name: S.users[S.me], role: "Participant" }, criteria: S.criteria });
+    keptStart: function () { return store.start || null; },
+    // want: what the first screen shows, { lessonId } or { list, boxId }. It comes in the same call.
+    start: function (want) {
+      if (URL) return call("start", want).then(function (d) {
+        var now = Date.now();
+        if (d.page) gotPage(d.page, now);
+        if (d.lessons) gotList(want.boxId || (d.boxes[0] || {}).id, d.lessons, now);
+        delete d.page; delete d.lessons; store.start = d; write(); return d;
+      });
+      return done({ me: { id: S.me, name: S.users[S.me], role: "Participant" }, criteria: S.criteria });
     },
+    // The lesson with its comments and discussion: { lesson, comments, talk, marks, info, at }. "peek" gives what is already here.
+    peekLesson: function (id) { return pages[id] || (store.pages[id] ? gotPage(copy(store.pages[id])) : null); },
+    openLesson: function (id) {
+      if (URL) return call("openLesson", { id: id }).then(function (d) { return gotPage(d, Date.now()); });
+      return Promise.all([this.getLesson(id), this.listComments(id)]).then(function (r) { return { lesson: r[0], comments: r[1], talk: null, marks: {}, at: 0 }; });
+    },
+    peekList: function (boxId) { return lists[boxId || ""] || (store.lists[boxId || ""] ? gotList(boxId, copy(store.lists[boxId || ""])) : null); },
     listLessons: function (boxId) {
-      return URL ? call("listLessons", { boxId: boxId }).then(function (a) { return a.map(realLesson); }) : done(S.lessons.map(lessonView));
+      return URL ? call("listLessons", { boxId: boxId }).then(function (a) { return gotList(boxId, a, Date.now()); }) : done({ lessons: S.lessons.map(lessonView) });
     },
     lessonForm: function (boxId) { return call("lessonForm", { boxId: boxId }); },
-    saveLesson: function (id, lesson, publish) { return call("saveLesson", { id: id || undefined, lesson: lesson, publish: !!publish }).then(realLesson); },
-    setState: function (id, state) { return call("setState", { id: id, state: state }).then(realLesson); },
-    addFile: function (id, name, data) { return call("addFile", { id: id, name: name, data: data }); },
-    deleteFile: function (id, fileId) { return call("deleteFile", { id: id, fileId: fileId }); },
+    saveLesson: function (id, lesson, publish) { return call("saveLesson", { id: id || undefined, lesson: lesson, publish: !!publish }).then(function (l) { changedLesson(l.id); return realLesson(l); }); },
+    setState: function (id, state) { return call("setState", { id: id, state: state }).then(function (l) { changedLesson(id); return realLesson(l); }); },
+    addFile: function (id, name, data) { return call("addFile", { id: id, name: name, data: data }).then(function (d) { changedLesson(id); return d; }); },
+    deleteFile: function (id, fileId) { return call("deleteFile", { id: id, fileId: fileId }).then(function (d) { changedLesson(id); return d; }); },
     getFile: function (id, fileId) { return call("getFile", { id: id, fileId: fileId }); },
     // again: only the progress may have changed, so the lesson is not asked for a second time
     getLesson: function (id, again) {
@@ -106,12 +153,12 @@ window.CLP_API = (function () {
         .sort(function (a, b) { return a.sec - b.sec; }).map(commentView));
     },
     news: function (lessonId) { return call("news", { id: lessonId }); }, // two marks: one changes with the comments, one with the discussion
-    getDiscussion: function (lessonId) { return call("getDiscussion", { id: lessonId }); },
+    getDiscussion: function (lessonId) { return call("getDiscussion", { id: lessonId }).then(function (d) { return talked(lessonId, d); }); },
     setAttendance: function (lessonId, v) { // v.group or v.joined
-      return call("setAttendance", { id: lessonId, group: v.group, joined: v.joined }).then(function (d) { if (seen[lessonId]) seen[lessonId].progress.joined = d.me.joined; return d; });
+      return call("setAttendance", { id: lessonId, group: v.group, joined: v.joined }).then(function (d) { return talked(lessonId, d); });
     },
-    saveAnswer: function (lessonId, v) { return call("saveAnswer", { id: lessonId, gq: v.gq, group: v.group, rev: v.rev, text: v.text }); },
-    saveQuestions: function (lessonId, questions, known) { return call("saveQuestions", { id: lessonId, questions: questions, known: known }); },
+    saveAnswer: function (lessonId, v) { return call("saveAnswer", { id: lessonId, gq: v.gq, group: v.group, rev: v.rev, text: v.text }).then(function (d) { return talked(lessonId, d); }); },
+    saveQuestions: function (lessonId, questions, known) { return call("saveQuestions", { id: lessonId, questions: questions, known: known }).then(function (d) { return talked(lessonId, d); }); },
     addComment: function (lessonId, v) { // v.key: the same for every try, so that a comment is never saved twice
       if (URL) return change("addComment", lessonId, { type: v.type, criterion: v.criterion, text: v.text, sec: v.sec, key: v.key });
       var m = check(v); if (m) return fail(m);

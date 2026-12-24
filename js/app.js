@@ -3,7 +3,7 @@
   "use strict";
   var API = window.CLP_API, APP = window.CLP_CONFIG.APP_NAME;
   var root = document.getElementById("app"), VERSION = /[?&]v=([0-9a-f]+)/.exec((document.currentScript || {}).src || "");
-  var me = null, criteria = [], leave = null, visit = 0;
+  var me = null, criteria = [], leave = null, soft = null, visit = 0; // soft: brings the open page up to date without drawing it again
   var list = { sort: "action", state: "", box: "" }, drafts = {}, boxes = [], flash = "";
   var STAGES = ["Before", "Discussion", "Reflection"];
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -47,10 +47,17 @@
 
   // ---------- Lesson list ----------
   function showList(v) {
-    loading();
-    API.listLessons(list.box).then(function (lessons) {
-      if (v !== visit) return;
+    var old = API.hasLogin ? API.peekList(list.box) : null, change = null, note = h("span", { class: "small", role: "status" });
+    if (old) draw0(old.lessons); else loading();
+    if (old && Date.now() - old.at < 10000) return;
+    if (old) note.textContent = "Updating...";
+    API.listLessons(list.box).then(function (d) {
+      if (v !== visit) return; note.textContent = "";
+      if (!change) draw0(d.lessons); else if (d.text !== old.text) change(d.lessons);
+    }).catch(function (e) { if (v !== visit) return; if (!change || e.code) problem(e); else note.textContent = "No connection. This list may be old."; });
+    function draw0(lessons) {
       document.title = APP;
+      change = function (now) { lessons = now; draw(); };
       var grid = h("div", { class: "cards" });
       var sort = h("select", { "aria-label": "Sort", onchange: function () { list.sort = sort.value; draw(); } });
       options(sort, [["action", "Sort: Needs action first"], ["date", "Sort: CPD date"]], list.sort);
@@ -68,8 +75,8 @@
       fill(root, h("header", { class: "top" }, h("strong", { class: "brand" }, APP), h("div", { class: "row" }, h("span", { class: "prog" }, me.name),
         API.hasLogin ? h("button", { type: "button", class: "text", onclick: function () { API.logout(); drafts = {}; try { sessionStorage.removeItem("clp-answers"); } catch (e) {} me = null; showLogin(); } }, "Log out") : null)), sampleBar(),
         h("main", { class: "listpage" }, h("h1", { class: "sr" }, "Lessons"), h("div", { class: "tools" }, boxPicker(), sort, state,
-          me.canCreate ? h("a", { class: "add", href: "#/new" }, "+ New lesson") : null), grid));
-    }).catch(problem);
+          me.canCreate ? h("a", { class: "add", href: "#/new" }, "+ New lesson") : null, note), grid));
+    }
   }
   function boxPicker() { // Admins only
     if (boxes.length < 2) return null;
@@ -95,27 +102,38 @@
   }
 
   // ---------- Lesson page ----------
+  var FRESH = 120000; // a page received less than two minutes ago is shown as it is: the page itself asks for news
   function showLesson(v, id, wanted) {
-    loading();
-    var talking = API.hasLogin && ["discussion", "manage", "present"].indexOf(wanted) > -1;
-    Promise.all([API.getLesson(id), API.listComments(id), talking ? API.getDiscussion(id) : null]).then(function (r) {
+    var old = API.peekLesson(id), fresh = old && Date.now() - old.at < FRESH;
+    var form = wanted === "edit" && API.hasLogin && me.canCreate ? API.lessonForm(id.split("-")[0]) : null;
+    if (form) form.catch(function () {});
+    var quick = old && wanted !== "edit" && (fresh || (wanted !== "manage" && old.lesson.state !== "Draft"));
+    if (quick) try { draw(old); } catch (e) { quick = false; }
+    if (quick && fresh) return;
+    if (!quick) loading();
+    API.openLesson(id).then(function (d) {
       if (v !== visit) return;
-      if (r[0].canGuide && wanted === "present") return showPresent(r[0], r[2]);
-      if (r[0].canGuide && wanted === "manage") return showManage(r[0], r[2]);
-      if (r[0].canManage && r[0].state === "Draft" && !wanted) { location.replace(link(r[0], "manage")); return; }
-      if (r[0].canManage && wanted === "edit") return showForm(v, r[0]);
-      if (!r[0].video) throw new Error("This lesson has no video yet.");
-      var lesson = r[0], stage = STAGES.filter(function (s) { return s.toLowerCase() === wanted; })[0] || (STAGES.indexOf(lesson.state) > -1 ? lesson.state : lesson.state === "Draft" ? "Before" : "Reflection");
+      var a = document.activeElement, writing = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
+      if (quick && soft && (old.info === d.info || writing)) soft(d); else draw(d);
+    }).catch(function (e) { if (v === visit && (!quick || e.code)) problem(e); }); // no connection: what is already here stays
+    function draw(d) {
+      var lesson = d.lesson;
+      if (leave) { leave(); leave = null; } soft = null;
+      if (lesson.canGuide && wanted === "present") return showPresent(lesson, d.talk);
+      if (lesson.canGuide && wanted === "manage") return showManage(lesson, d.talk);
+      if (lesson.canManage && lesson.state === "Draft" && !wanted) { location.replace(link(lesson, "manage")); return; }
+      if (lesson.canManage && wanted === "edit") return showForm(v, lesson, form);
+      if (!lesson.video) throw new Error("This lesson has no video yet.");
+      var stage = STAGES.filter(function (s) { return s.toLowerCase() === wanted; })[0] || (STAGES.indexOf(lesson.state) > -1 ? lesson.state : lesson.state === "Draft" ? "Before" : "Reflection");
       document.title = lesson.theme + " - " + APP;
       var prog = h("span", { class: "prog" });
       function drawProgress(l) { prog.textContent = "Your progress: " + count(l.progress) + " / 3"; }
       drawProgress(lesson);
       var head = lessonHead(lesson, stage, h("div", { class: "prog" }, prog, lesson.canGuide ? h("a", { class: "manage", href: link(lesson, "manage") }, "Manage") : null));
-      if (stage === "Discussion" && API.hasLogin && !r[2]) return API.getDiscussion(id).then(function (d) { if (v === visit) before(lesson, r[1], head, drawProgress, d); });
-      if (stage === "Before" || (stage === "Discussion" && r[2])) before(lesson, r[1], head, drawProgress, stage === "Discussion" ? r[2] : null);
+      if (stage === "Before" || (stage === "Discussion" && d.talk)) before(lesson, d.comments, head, drawProgress, stage === "Discussion" ? d.talk : null, d.marks || {});
       else fill(root, head, sampleBar(), h("main", { class: "soon" }, h("h1", null, stage), h("p", null, "This part is not ready yet."),
         h("a", { class: "go", href: link(lesson, "Before") }, "See video and comments")));
-    }).catch(problem);
+    }
   }
 
   function lessonHead(lesson, stage, right) {
@@ -243,10 +261,10 @@
   }
 
   // ---------- New lesson and editing ----------
-  function showForm(v, lesson) {
+  function showForm(v, lesson, form) {
     if (!me.canCreate) return problem(new Error("You do not have access to this."));
     loading();
-    API.lessonForm(lesson ? lesson.id.split("-")[0] : list.box).then(function (o) {
+    (form || API.lessonForm(list.box)).then(function (o) {
       if (v !== visit) return;
       var isNew = !lesson, draft = isNew || lesson.state === "Draft", l = lesson || {}, files = isNew ? [] : lesson.files, waiting = [], preview = null, shown = "";
       document.title = (isNew ? "New lesson" : "Edit lesson") + " - " + APP;
@@ -363,7 +381,7 @@
   }
 
   // The page with the video and the comments: "Before", and "Discussion" when talk (the discussion data) is given.
-  function before(lesson, comments, head, drawProgress, talk) {
+  function before(lesson, comments, head, drawProgress, talk, marks) {
     var filter = { mine: false, type: "", person: "", criterion: 0 }, open = null; // open: { id, mode } for reply, edit, delete
     var draft = drafts[lesson.id] || (drafts[lesson.id] = { type: "Good", criterion: 0, text: "", sec: null });
     var pausedByUs = false;
@@ -394,7 +412,7 @@
     var timer = setInterval(tick, 500);
 
     // New comments of the others: asks every few seconds while the page is on the screen, less often when the back end is slow.
-    var EVERY = 5000, gone = false, asking = false, mark = null, talked = null, next = 0;
+    var EVERY = 5000, gone = false, asking = false, mark = marks.mark, talked = marks.talk, next = 0;
     var panel = talk ? discussionPanel(lesson, talk, drawProgress) : null;
     function later(ms) { clearTimeout(next); if (!gone && API.hasLogin) next = setTimeout(ask, ms); }
     function ask() {
@@ -403,7 +421,8 @@
       API.news(lesson.id).then(function (d) {
         wait = Math.max(EVERY, (Date.now() - began) * 2) + Math.random() * 1000;
         if (gone || !panel || d.talk === talked) return d;
-        return API.getDiscussion(lesson.id).then(function (t) { if (!gone) { talked = d.talk; panel.update(t); } return d; });
+        var turn = panel.turn();
+        return API.getDiscussion(lesson.id).then(function (t) { if (!gone && turn === panel.turn()) { talked = d.talk; panel.update(t); } return d; }); // an answer older than the person's last tap is not used
       }).then(function (d) {
         if (gone || d.mark === mark) return;
         if (busyList()) return; // not while the person is writing in the list: tries again next time
@@ -413,7 +432,11 @@
     function busyList() { return !!open || comments.some(function (c) { return c.busy; }); }
     function wake() { if (!document.hidden) later(0); }
     document.addEventListener("visibilitychange", wake);
-    later(1500);
+    later(EVERY);
+    soft = function (d) { // newer data than what was shown first
+      mark = d.marks.mark; talked = d.marks.talk; if (panel && panel.turn()) talked = null; else { drawProgress(d.lesson); if (panel) panel.update(d.talk); }
+      if (busyList()) mark = null; else reload(null, true);
+    };
     leave = function () { gone = true; clearTimeout(next); clearInterval(timer); document.removeEventListener("visibilitychange", wake); player.destroy(); };
 
     // Lesson information
@@ -639,28 +662,34 @@
     var help = h("p", { class: "small" }, "One person writes for the group. The other members can read the saved answer.");
     var answers = h("section", { class: "answerside" }, joined, h("h2", null, "Group answer"), closed, groupBox, help, msg, list);
 
+    // The choice is shown at once and sent in the background. If it could not be saved, the screen goes back and says so.
+    var sent = Promise.resolve(true), turns = 0;
     function send(v) {
-      if (sending) return; sending = true; msg.textContent = ""; pick.disabled = true;
-      joined.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
-      API.setAttendance(lesson.id, v).then(function (d) { sending = false; lesson.progress.joined = d.me.joined; drawProgress(lesson); update(d); }, function (x) {
-        sending = false; if (x.code === "LOGIN") return problem(x);
-        update(data); msg.textContent = x.message;
+      if (sending) return; turns++; var was = data, now = JSON.parse(JSON.stringify(data)); msg.textContent = "";
+      if (v.group !== undefined) { now.me.group = v.group; if (!now.seesAll && now.open) now.questions.forEach(function (q) { q.hidden = true; q.answers = []; }); }
+      if (v.joined !== undefined) now.me.joined = v.joined;
+      progress(now); update(now); sending = true; lock(true);
+      sent = API.setAttendance(lesson.id, v).then(function (d) { sending = false; lock(false); progress(d); update(d); return true; }, function (x) {
+        sending = false; lock(false); if (x.code === "LOGIN") { problem(x); return false; }
+        progress(was); update(was); msg.textContent = x.message; return false;
       });
     }
+    function progress(d) { lesson.progress.joined = d.me.joined; drawProgress(lesson); }
+    function lock(on) { pick.disabled = on; joined.querySelectorAll("button").forEach(function (b) { b.disabled = on; }); }
     function drawJoined() {
       if (!data.open && !data.me.joined) return fill(joined);
       var name = data.today ? "I joined today's CPD" : "I joined the CPD";
       fill(joined, data.me.joined ? [h("span", { class: "joined" }, "✓ " + name), data.open ? h("button", { type: "button", class: "text", onclick: function () { send({ joined: false }); } }, "Undo") : null]
-        : h("button", { type: "button", class: "join", onclick: function (e) { e.target.textContent = "Saving..."; send({ joined: true }); } }, name));
+        : h("button", { type: "button", class: "join", onclick: function () { send({ joined: true }); } }, name));
     }
     function update(d) {
+      if (sending) return; // the answer to the tap comes next
       data = d;
       var asked = d.questions.length > 0;
       fill(questions, h("h2", null, d.questions.length > 1 ? "Guiding Questions" : "Guiding Question"),
         asked ? h("ol", { class: d.questions.length > 1 ? "" : "one" }, d.questions.map(function (q) { return h("li", null, q.text); }))
           : h("p", null, d.started ? "Not set yet." : "You will see it here when the discussion opens."),
         lesson.canGuide && !asked ? h("a", { class: "u", href: link(lesson, "manage") }, "Set it in Manage") : null);
-      if (sending) return; // the answer to the tap comes next
       drawJoined();
       closed.textContent = d.open ? "" : d.started ? "The discussion is closed. You can read the answers." : lesson.cpdDate && lesson.days > 0 ? "The discussion opens on the CPD day: " + day(lesson.cpdDate) + "." : "The discussion is not open yet.";
       groupBox.hidden = !d.open; help.hidden = !d.open || !asked; pick.disabled = false;
@@ -687,8 +716,8 @@
       function rev() { var m = group && mine(); return m ? m.rev : 0; }
       function store() {
         if (busyNow) return; var k = kept(key()) || { rev: rev() }, was = key();
-        busyNow = true; save.disabled = t.readOnly = true; save.textContent = "Saving..."; err.textContent = "";
-        API.saveAnswer(lesson.id, { gq: id, group: group, rev: k.rev, text: t.value }).then(function (d) { done(); kept(was, null); update(d); }, function (x) {
+        turns++; busyNow = true; save.disabled = t.readOnly = true; save.textContent = "Saving..."; err.textContent = "";
+        sent.then(function (ok) { if (!ok) throw new Error("Your group was not saved. Choose it again."); return API.saveAnswer(lesson.id, { gq: id, group: group, rev: k.rev, text: t.value }); }).then(function (d) { done(); kept(was, null); update(d); }, function (x) {
           done(); if (x.code === "LOGIN") return problem(x);
           if (["CONFLICT", "CHANGED", "NOT_FOUND", "CLOSED"].indexOf(x.code) < 0) { err.textContent = x.message; return; }
           return API.getDiscussion(lesson.id).then(function (d) { update(d); if (x.code !== "CONFLICT") err.textContent = msg.textContent = x.message; }, function () { err.textContent = x.message; });
@@ -719,7 +748,7 @@
       } };
     }
     update(data);
-    return { questions: questions, answers: answers, update: update };
+    return { questions: questions, answers: answers, update: update, turn: function () { return turns; } };
   }
 
   // Calls again(data) whenever the discussion changes. Stops when the person leaves the page.
@@ -758,6 +787,7 @@
     function keys(e) { if (e.key === "ArrowRight") go(at + 1); if (e.key === "ArrowLeft") go(at - 1); }
     document.addEventListener("keydown", keys);
     var stop = followDiscussion(lesson, function (d) { if (JSON.stringify(d.questions) !== JSON.stringify(data.questions)) { data = d; draw(); } });
+    soft = function (d) { data = d.talk; draw(); };
     leave = function () { stop(); document.removeEventListener("keydown", keys); if (document.fullscreenElement) document.exitFullscreen(); };
     fill(root, page); draw();
   }
@@ -843,21 +873,33 @@
   }
   function route() {
     if (!me) return; // not logged in yet
-    if (leave) { leave(); leave = null; }
+    if (leave) { leave(); leave = null; } soft = null;
     var v = ++visit, m = location.hash.match(/^#\/lesson\/([^/]+)(?:\/([a-z]+))?$/), id = "";
     try { id = m ? decodeURIComponent(m[1]) : ""; } catch (e) {}
     window.scrollTo(0, 0);
     if (id) showLesson(v, id, m[2]); else if (location.hash === "#/new" && API.hasLogin) showForm(v, null); else showList(v);
   }
   function loading() { if (API.hasLogin) fill(root, h("p", { class: "empty", role: "status" }, "Loading...")); }
+  function know(d) { me = d.me; criteria = d.criteria; boxes = d.boxes || []; }
   function begin(d) {
-    waiting(""); me = d.me; criteria = d.criteria; boxes = d.boxes || [];
+    waiting(""); know(d);
     if (!boxes.some(function (b) { return b.id === list.box; })) list.box = boxes.length ? boxes[0].id : "";
     route();
   }
   function boot() {
     if (!API.loggedIn()) return showLogin();
-    API.start().then(begin).catch(function (e) {
+    var kept = API.hasLogin && API.keptStart(), at = location.hash.match(/^#\/lesson\/([^/]+)/), want = {};
+    if (kept) { // the last screen appears at once; the name, role and schools are checked in the background
+      begin(kept);
+      setTimeout(function () {
+        API.start({}).then(function (d) { if (!me) return; var same = JSON.stringify([d.me, d.boxes, d.criteria]) === JSON.stringify([kept.me, kept.boxes, kept.criteria]); know(d); if (!same && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName)) route(); })
+          .catch(function (e) { if (me && e.code === "LOGIN") problem(e); });
+      }, 3000);
+      return;
+    }
+    try { if (at) want.lessonId = decodeURIComponent(at[1]); } catch (e) {}
+    if (!at && location.hash !== "#/new") want.list = true;
+    API.start(want).then(begin).catch(function (e) {
       if (e.code === "LOGIN") return showLogin(e.message);
       fill(root, h("main", { class: "soon" }, h("h1", null, "Something went wrong"), h("p", null, e.message),
         h("button", { type: "button", class: "go", onclick: function () { fill(root, h("p", { class: "empty" }, "Loading...")); boot(); } }, "Try again")));
