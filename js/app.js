@@ -278,22 +278,32 @@
       }).join(",");
     }).join("\r\n") + "\r\n";
   }
+  var FILES = [["participants", "Participants"], ["comments", "Comments"], ["answers", "Group answers"], ["reflections", "Reflections"]];
+  // The four tables in one file, one below the other, each with its title.
+  function allData(lesson) {
+    return Promise.all(FILES.map(function (f) { return API.exportData(lesson.id, f[0]); })).then(function (all) {
+      var rows = [];
+      all.forEach(function (d, i) { rows.push([], [FILES[i][1]]); rows = rows.concat(d.rows.length ? [d.head].concat(d.rows) : [["No data yet."]]); });
+      return { head: ["Lesson", lesson.theme], rows: rows, count: all.reduce(function (n, d) { return n + d.rows.length; }, 0) };
+    });
+  }
   function exportBox(lesson) {
     var msg = h("p", { class: "small", role: "status" });
     function button(kind, text) {
       var b = h("button", { type: "button", class: "go", onclick: function () {
         if (b.disabled) return; b.disabled = true; b.textContent = "Preparing..."; msg.textContent = "";
-        API.exportData(lesson.id, kind).then(function (d) {
-          if (!d.rows.length) { msg.textContent = "There is no data in this file yet."; return; }
+        (kind === "all" ? allData(lesson) : API.exportData(lesson.id, kind)).then(function (d) {
+          var count = d.count === undefined ? d.rows.length : d.count;
+          if (!count) { msg.textContent = "There is no data in this file yet."; return; }
           var url = URL.createObjectURL(new Blob([csv(d)], { type: "text/csv;charset=utf-8" })), name = (lesson.theme.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "lesson") + "-" + kind + ".csv";
           var a = h("a", { href: url, download: name }); document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
-          msg.textContent = "Saved: " + name + " (" + d.rows.length + (d.rows.length === 1 ? " row)" : " rows)");
+          msg.textContent = "Saved: " + name + " (" + count + (count === 1 ? " row)" : " rows)");
         }).catch(function (x) { if (x.code === "LOGIN") return problem(x); msg.textContent = x.message; }).then(function () { b.disabled = false; b.textContent = text; });
       } }, text);
       return b;
     }
     return h("section", { class: "box" }, h("h2", null, "Export (CSV)"), h("p", { class: "small" }, "You can open these files in Excel or Google Sheets. They include people's names, so share them with care." + (me.role === "School Admin" ? " Reflections are from your school only." : "")),
-      h("div", { class: "row" }, button("participants", "Participants"), button("comments", "Comments"), button("answers", "Group answers"), button("reflections", "Reflections")), msg);
+      h("div", { class: "row" }, FILES.map(function (f) { return button(f[0], f[1]); })), h("div", { class: "row" }, button("all", "All in one file")), msg);
   }
   function questionBox(lesson, talk, saved) {
     var body = h("div", { class: "stackin" }), editing = false;
