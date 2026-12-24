@@ -28,14 +28,17 @@ var BOX_SHEETS = {
   // Rows of these three are never removed: many people write at the same time, so row numbers must not move.
   Comments: ["lesson_id", "comment_id", "video_time", "criterion_no", "polarity", "text", "author", "created_at", "edited_at", "deleted", "criteria_set", "criteria_version"],
   Replies: ["lesson_id", "reply_id", "parent_comment_id", "text", "author", "created_at", "deleted"],
-  Reactions: ["lesson_id", "comment_id", "user", "created_at", "removed"]
+  Reactions: ["lesson_id", "comment_id", "user", "created_at", "removed"],
+  GuidingQuestions: ["lesson_id", "gq_id", "no", "text", "created_by", "created_at", "updated_by", "updated_at", "deleted"],
+  GQResponses: ["lesson_id", "gq_id", "group_no", "text", "rev", "answerer", "created_at", "updated_at"], // one row for each group and question
+  Attendance: ["lesson_id", "user", "group_no", "joined_at", "created_at"]
 };
 var FIRST_SETTINGS = [
   ["app_url", "https://toh-kin.github.io/co-learning-plus/", "Address of the app, used in emails"],
   ["subjects", "Maths, English, Kinyarwanda, SET, Social Studies", "Choices for a new lesson, with commas between them"],
   ["grades", "P1, P2, P3, P4, P5, P6, Year 1, Year 2, Year 3", "Choices for a new lesson, with commas between them"]
 ];
-var MAX_FILES = 6, MAX_FILE_MB = 5;
+var MAX_FILES = 6, MAX_FILE_MB = 5, MAX_QUESTIONS = 5, GROUPS = 10;
 
 // ---------- What the screens can ask for. "role" is the lowest role allowed; no "role" means before login. ----------
 var ACTIONS = {
@@ -56,6 +59,10 @@ var ACTIONS = {
   setLike: { role: "Participant", run: setLike_ },
   addReply: { role: "Participant", run: addReply_ },
   deleteReply: { role: "Participant", run: deleteReply_ },
+  getDiscussion: { role: "Participant", run: function (p, user) { return discussion_(findLesson_(user, p.id), user); } },
+  setAttendance: { role: "Participant", run: setAttendance_ },
+  saveAnswer: { role: "Participant", run: saveAnswer_ },
+  saveQuestions: { role: "Ambassador", run: saveQuestions_ },
   lessonForm: { role: "School Admin", run: lessonForm_ },
   saveLesson: { role: "School Admin", run: saveLesson_ },
   setState: { role: "School Admin", run: setState_ },
@@ -195,6 +202,10 @@ function startData_(user) {
 function canManage_(user, lesson) {
   return atLeast_(user, "Admin") || (atLeast_(user, "School Admin") && user.school_id !== "" && String(user.school_id) === String(lesson.school_id));
 }
+// Guiding Questions: an Ambassador or School Admin of the lesson's school, or an Admin.
+function canGuide_(user, lesson) {
+  return canManage_(user, lesson) || (atLeast_(user, "Ambassador") && user.school_id !== "" && String(user.school_id) === String(lesson.school_id));
+}
 function findLesson_(user, id, manage) { // the ID starts with the box: "RUB-1a2b3c"
   var boxId = String(id || "").split("-")[0];
   if (!boxId || (!atLeast_(user, "Admin") && boxId !== boxOf_(user))) fail_("NOT_FOUND", "This lesson was not found.");
@@ -231,8 +242,8 @@ function lessonView_(l, user, full) {
   var v = {
     id: l.lesson_id, theme: String(l.theme), subject: String(l.subject), grade: String(l.grade_class), teacher: teacher ? String(teacher.name) : String(l.teacher_name || ""), school: school ? String(school.name) : "",
     video: String(l.youtube_id), focus: String(l.focus_point), aim: String(l.aim), lessonDate: dateText_(l.lesson_date), cpdDate: cpd,
-    days: cpd ? dayNumber_(cpd) - dayNumber_(today_()) : null, state: state === "Report" && !manage ? "Done" : state, canManage: manage,
-    progress: { commented: rows_(l.box + "/Comments").some(function (c) { return c.lesson_id === l.lesson_id && isMine_(c, user) && !isOff_(c.deleted); }), joined: false, reflected: false }
+    days: cpd ? dayNumber_(cpd) - dayNumber_(today_()) : null, state: state === "Report" && !manage ? "Done" : state, canManage: manage, canGuide: canGuide_(user, l),
+    progress: { commented: rows_(l.box + "/Comments").some(function (c) { return c.lesson_id === l.lesson_id && isMine_(c, user) && !isOff_(c.deleted); }), joined: myAttendance_(l, user).joined, reflected: false }
   };
   if (manage) { v.schoolId = String(l.school_id); v.teacherId = String(l.teacher_id); v.teacherName = String(l.teacher_name || ""); v.stateByHand = ["Before", "Discussion", "Reflection"].indexOf(l.state) > -1 && l.state === state; }
   if (full) v.files = rows_(l.box + "/LessonFiles").filter(function (f) { return f.lesson_id === l.lesson_id; })
@@ -332,6 +343,7 @@ function setState_(p, user) {
     if (["Auto", "Draft", "Before", "Discussion", "Reflection", "Done"].indexOf(p.state) < 0) fail_("BAD_INPUT", "Choose a status.");
     if (stateNow_(l) === "Draft") fail_("BAD_INPUT", "Publish the lesson first.");
     update_(l.box + "/Lessons", l, { state: p.state, state_on: p.state === "Auto" ? "" : plain_(today_()), updated_by: user.user_id, updated_at: new Date() });
+    talked_(l, user); // open discussion pages notice the change
     return lessonView_(findLesson_(user, p.id, true), user, true);
   });
 }
@@ -408,14 +420,14 @@ function news_(p, user, token) {
     findLesson_(requireRole_(requireUser_(token), "Participant"), id);
     cache.put(pass, "1", 60);
   }
-  return { mark: cache.get("mark:" + id) || "" };
+  return { mark: cache.get("mark:" + id) || "", talk: cache.get("talk:" + id) || "" };
 }
 function changed_(l, user) { // after every change; returns the new list
   SpreadsheetApp.flush(); // first the sheet, then the mark: whoever sees the mark also finds the change
   CacheService.getScriptCache().put("mark:" + l.lesson_id, newId_("M"), 21600);
   return comments_(l, user);
 }
-function longText_(v) { return String(v === undefined || v === null ? "" : v).replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 1000); }
+function longText_(v, max) { return String(v === undefined || v === null ? "" : v).replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, max || 1000); }
 // The screen sends the same key again when it did not get an answer, so a comment is not saved twice.
 function keyId_(prefix, key, name, column, user) {
   if (!/^[a-z0-9]{12,24}$/.test(String(key))) return { id: newId_(prefix) };
@@ -480,6 +492,99 @@ function deleteReply_(p, user) {
   if (!isMine_(r, user)) fail_("NO_ACCESS", "You can only change your own replies.");
   set_(sheet, r, "deleted", true);
   return { comments: changed_(l, user) };
+}
+
+// ---------- Discussion: Guiding Questions, who joined, and one answer for each group and question. ----------
+function questions_(l) {
+  return rows_(l.box + "/GuidingQuestions").filter(function (q) { return q.lesson_id === l.lesson_id && !isOff_(q.deleted); }).sort(function (a, b) { return a.no - b.no; });
+}
+function answers_(l) { return rows_(l.box + "/GQResponses").filter(function (a) { return a.lesson_id === l.lesson_id; }); }
+function myAttendance_(l, user) {
+  var out = { group: 0, joined: false, rows: [] };
+  rows_(l.box + "/Attendance").forEach(function (r) {
+    if (r.lesson_id !== l.lesson_id || String(r.user) !== String(user.user_id)) return;
+    out.rows.push(r); out.group = Number(r.group_no) || out.group; out.joined = out.joined || r.joined_at !== "";
+  });
+  return out;
+}
+function isOpen_(l) { var s = stateNow_(l); return s === "Discussion" || s === "Reflection"; }
+function requireOpen_(l) { if (!isOpen_(l)) fail_("CLOSED", "The discussion is not open now."); }
+// The other groups' answers to a question are sent only after the own group has saved one. Ambassadors and above see all.
+function discussion_(l, user) {
+  var state = stateNow_(l), open = isOpen_(l), started = open || state === "Report" || state === "Done", all = atLeast_(user, "Ambassador"), me = myAttendance_(l, user), names = {};
+  rows_("Users").forEach(function (u) { names[u.user_id] = String(u.name); });
+  var saved = started || all ? answers_(l) : [];
+  return {
+    open: open, started: started, today: state === "Discussion", seesAll: all, groups: GROUPS, max: MAX_QUESTIONS, me: { group: me.group, joined: me.joined },
+    questions: (started || canGuide_(user, l) ? questions_(l) : []).map(function (q) {
+      var here = saved.filter(function (a) { return a.gq_id === q.gq_id; }).sort(function (a, b) { return a.group_no - b.group_no; });
+      var own = me.group && here.some(function (a) { return Number(a.group_no) === me.group; }), show = all || own || (started && !open);
+      return {
+        id: q.gq_id, text: String(q.text), saved: here.length, hidden: !show,
+        answers: here.filter(function () { return show; }).map(function (a) {
+          var mine = Number(a.group_no) === me.group;
+          return { group: Number(a.group_no), text: String(a.text), rev: Number(a.rev), mine: mine, by: mine || all ? names[a.answerer] || "Unknown" : "", at: new Date(a.updated_at).getTime() };
+        })
+      };
+    })
+  };
+}
+function talked_(l, user) { // after every change; see changed_
+  SpreadsheetApp.flush();
+  CacheService.getScriptCache().put("talk:" + l.lesson_id, newId_("T"), 21600);
+  return discussion_(l, user);
+}
+// No lock: everybody presses at the same moment on the CPD day. Each person only writes the own row.
+function setAttendance_(p, user) {
+  var l = findLesson_(user, p.id), sheet = l.box + "/Attendance", me = myAttendance_(l, user), v = {};
+  requireOpen_(l);
+  if (p.group !== undefined) {
+    if (typeof p.group !== "number" || p.group % 1 || p.group < 1 || p.group > GROUPS) fail_("BAD_INPUT", "Choose a group.");
+    v.group_no = p.group;
+  }
+  if (p.joined !== undefined) v.joined_at = p.joined ? new Date() : "";
+  if (me.rows.length) me.rows.forEach(function (r) { update_(sheet, r, v); });
+  else { v.lesson_id = l.lesson_id; v.user = user.user_id; v.created_at = new Date(); append_(sheet, v); }
+  SpreadsheetApp.flush();
+  return discussion_(l, user);
+}
+// "rev" is the version the person was looking at. A newer answer of a colleague is never overwritten without asking.
+function saveAnswer_(p, user) {
+  return locked_(function () {
+    var l = findLesson_(user, p.id), group = myAttendance_(l, user).group, text = longText_(p.text, 2000), sheet = l.box + "/GQResponses", now = new Date();
+    requireOpen_(l);
+    if (!group) fail_("BAD_INPUT", "Choose your group first.");
+    if (p.group !== group) fail_("CHANGED", "Your group has changed. Check it and save again.");
+    if (!questions_(l).some(function (q) { return q.gq_id === p.gq; })) fail_("NOT_FOUND", "This question was removed.");
+    if (!text) fail_("BAD_INPUT", "Write an answer first.");
+    var old = answers_(l).filter(function (a) { return a.gq_id === p.gq && Number(a.group_no) === group; })[0];
+    if (old && String(old.text) === text) return discussion_(l, user); // the same answer sent again
+    if ((old ? Number(old.rev) : 0) !== p.rev) fail_("CONFLICT", "Another member of your group saved an answer first.");
+    if (old) update_(sheet, old, { text: plain_(text), rev: p.rev + 1, answerer: user.user_id, updated_at: now });
+    else append_(sheet, { lesson_id: l.lesson_id, gq_id: p.gq, group_no: group, text: plain_(text), rev: 1, answerer: user.user_id, created_at: now, updated_at: now });
+    return talked_(l, user);
+  });
+}
+// p.questions: the new list in order. p.known: the IDs that were on the screen, so that a question added by a colleague is not lost.
+function saveQuestions_(p, user) {
+  return locked_(function () {
+    var l = findLesson_(user, p.id), sheet = l.box + "/GuidingQuestions", now = new Date(), old = questions_(l), known = Array.isArray(p.known) ? p.known : [];
+    if (!canGuide_(user, l)) fail_("NO_ACCESS", "You can only change the lessons of your school.");
+    var list = (Array.isArray(p.questions) ? p.questions : []).map(function (q) { return { id: String(q && q.id || ""), text: longText_(q && q.text, 300).replace(/\n+/g, " ") }; }).filter(function (q) { return q.text; });
+    function kept(id) { return list.some(function (q) { return q.id === id; }); }
+    var gone = old.filter(function (q) { return !kept(q.gq_id) && known.indexOf(q.gq_id) > -1; });
+    var others = old.filter(function (q) { return !kept(q.gq_id) && known.indexOf(q.gq_id) < 0; });
+    if (list.length + others.length > MAX_QUESTIONS) fail_("BAD_INPUT", "You can set up to " + MAX_QUESTIONS + " questions.");
+    if (gone.some(function (q) { return answers_(l).some(function (a) { return a.gq_id === q.gq_id; }); })) fail_("HAS_ANSWERS", "A question that already has answers cannot be removed.");
+    gone.forEach(function (q) { update_(sheet, q, { deleted: true, updated_by: user.user_id, updated_at: now }); });
+    list.forEach(function (q, i) {
+      var row = old.filter(function (o) { return o.gq_id === q.id; })[0];
+      if (!row) append_(sheet, { lesson_id: l.lesson_id, gq_id: newId_("Q"), no: i + 1, text: plain_(q.text), created_by: user.user_id, created_at: now });
+      else if (String(row.text) !== q.text || Number(row.no) !== i + 1) update_(sheet, row, { no: i + 1, text: plain_(q.text), updated_by: user.user_id, updated_at: now });
+    });
+    others.forEach(function (q, i) { update_(sheet, q, { no: list.length + i + 1 }); });
+    return talked_(l, user);
+  });
 }
 
 // ---------- Registration (Google Form). The form does not prove who owns an email: the login code does. ----------

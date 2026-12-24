@@ -7,7 +7,7 @@ function ready() {
   [["AAA-TTC", "TTC A", "TTC"], ["AAA-DS", "GS A", "DS"], ["BBB-TTC", "TTC B", "TTC"]].forEach(r => f.sheet("Schools").appendRow(r.concat("", "Active")));
   f.g.reset_(); f.g.setup();
   const t = {};
-  [["part", "AAA-TTC", "Participant"], ["amb", "AAA-TTC", "Ambassador"], ["sa", "AAA-TTC", "School Admin"], ["saDs", "AAA-DS", "School Admin"], ["other", "BBB-TTC", "School Admin"], ["admin", "", "Admin"], ["noSchool", "", "School Admin"]].forEach(([n, school, role]) => {
+  [["part", "AAA-TTC", "Participant"], ["amb", "AAA-TTC", "Ambassador"], ["ambDs", "AAA-DS", "Ambassador"], ["part2", "AAA-DS", "Participant"], ["sa", "AAA-TTC", "School Admin"], ["saDs", "AAA-DS", "School Admin"], ["other", "BBB-TTC", "School Admin"], ["admin", "", "Admin"], ["noSchool", "", "School Admin"]].forEach(([n, school, role]) => {
     f.sheet("Users").appendRow(["U-" + n, n.toLowerCase() + "@example.com", n, school, role, "", "Active", "", ""]);
     t[n] = "token-" + n; f.g.reset_(); f.sheet("Sessions").appendRow([f.g.hash_(t[n]), "U-" + n, new Date(), new Date(Date.now() + 90 * DAY)]);
   });

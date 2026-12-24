@@ -141,6 +141,34 @@ textarea{width:100%;border:1px solid var(--line2);border-radius:8px;padding:8px 
 .okmsg{background:var(--green-bg);color:var(--green);border-radius:10px;padding:10px 12px;font-size:14px}
 button.go{background:#fff}
 .formpage .primary{padding:10px 22px}
+.columns{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}.columns>div,.stackin{display:flex;flex-direction:column;gap:12px;min-width:0}.columns>div{gap:16px}
+.present-link{display:inline-block}
+.gqs{background:var(--amber-bg);color:#6a4500;border-radius:8px;padding:10px 12px}.gqs h2{font-size:14px}.gqs ol,.gqlist{margin:0;padding-left:20px}.gqlist{background:var(--amber-bg);color:#6a4500;border-radius:8px;padding:10px 12px 10px 32px}
+.gqs .one,.gqlist.one{list-style:none;padding-left:0}.gqlist.one{padding-left:12px}.gqs li,.gqlist li{overflow-wrap:anywhere}
+/* discussion */
+.lesson.talk{grid-template-columns:minmax(260px,24vw) minmax(0,1fr) clamp(320px,31vw,480px)}
+.talk .left{padding:16px 18px 40px}.talk .video{max-width:none}.talk .info h1{font-size:18px}.talk .tabs{margin-top:6px}
+.middle{padding:16px 18px 40px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:14px;min-width:0}
+.talk .items{overflow:visible}
+.switch{display:none}
+.fold{border-top:1px solid #ececea}.foldtop{width:100%;text-align:left;padding:10px 0;color:var(--sub);font-size:14px}.fold .cm:first-of-type{border-top-color:var(--line)}
+.answerside{padding:16px 18px 40px;display:flex;flex-direction:column;gap:12px;min-width:0}.answerside h2{font-size:16px}
+.join{border:1px solid var(--ink);border-radius:8px;padding:9px 16px;min-height:44px;font-weight:600}
+.joined{background:var(--green-bg);color:var(--green);border:1px solid var(--green);border-radius:8px;padding:9px 14px}
+.answerside .field select{max-width:220px}
+.answers{display:flex;flex-direction:column;gap:16px}
+.answer{border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:8px;overflow-wrap:anywhere}
+.write{display:flex;flex-direction:column;gap:8px}.write textarea{min-height:96px}
+.own:empty,.others:empty{display:none}.own{background:var(--green-bg);border-radius:8px;padding:9px 12px}
+.other{border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:14px;overflow-wrap:anywhere}.others{display:flex;flex-direction:column;gap:8px}
+.clash{background:var(--amber-bg);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:14px}
+/* projector */
+.present{min-height:100vh;padding:14px 3vw 5vh;display:flex;flex-direction:column;gap:2.4vh}
+.pbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;color:var(--sub)}.pbar button{border:1px solid var(--line2);border-radius:8px;padding:8px 14px}.pbar a{padding:8px 0}
+.present h1{font-size:clamp(24px,3.4vw,64px);line-height:1.25;background:var(--amber-bg);color:#6a4500;border-radius:14px;padding:.6em .8em;overflow-wrap:anywhere}
+.pcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,30vw + 80px),1fr));gap:1.6vw;align-items:start}
+.pcard{text-align:left;border:2px solid var(--line2);border-radius:14px;padding:1em 1.1em;font-size:clamp(18px,1.9vw,38px);line-height:1.35;overflow-wrap:anywhere;white-space:pre-wrap}.pcard b{display:block;color:var(--blue);margin-bottom:.3em}
+.single .pcard{font-size:clamp(20px,2.7vw,52px)}.pnone{font-size:clamp(18px,2vw,40px);color:var(--sub)}.phint{color:var(--sub)}
 /* login */
 .login{max-width:380px;margin:auto;padding:min(12vh,90px) 20px 40px;display:flex;flex-direction:column;gap:14px}
 .login h1{font-size:22px}.login b{overflow-wrap:anywhere}
@@ -175,6 +203,11 @@ button.go{background:#fff}
  .info>.more{display:none;order:3}.info.open>.more{display:block}.info.open>.tabs{display:flex}
  .inp{order:4}.list{order:5}
  .items{overflow:visible}
+ .columns{grid-template-columns:1fr}
+ .talk.lesson{display:flex}.talk .middle{display:contents}.talk .gqs,.talk .switch,.answerside,.talk .middle>.msg{margin:0 14px}.answerside{padding:0;order:6}
+ .talk .gqs{order:3}.talk .switch{order:4;display:flex;border:1px solid var(--line2);border-radius:10px;overflow:hidden}.switch button{flex:1;min-height:44px}.switch [aria-pressed=true]{background:var(--ink);color:#fff}
+ .talk .look{display:none}.talk:not(.answering) .answerside{display:none}.talk.answering .list,.talk.answering .gqs{display:none}.talk.answering .video,.talk.answering .morebtn,.talk.answering .info>.more{display:none}
+ .answerside .field select{max-width:none}.foldtop{padding:13px 0}
  select,textarea,.inp select,.sub select,.sub textarea{font-size:16px}
  .chip{min-height:38px;padding:7px 12px}select.chip{font-size:16px;max-width:140px}
  .primary,.danger{padding:10px 20px}

@@ -54,7 +54,7 @@ test("the mark for new comments changes with every change, and only then", () =>
 });
 test("asking for news needs the same rights, and gives no comment text", () => {
   const { do: d, call, f, id } = lesson(); ok(d("part", "addComment", C()));
-  no(d("other", "news"), "NOT_FOUND"); no(d("nobody", "news"), "LOGIN"); assert.deepEqual(Object.keys(ok(d("sa", "news"))), ["mark"]); no(d("other", "news"), "NOT_FOUND"); no(d("nobody", "news"), "LOGIN");
+  no(d("other", "news"), "NOT_FOUND"); no(d("nobody", "news"), "LOGIN"); assert.deepEqual(Object.keys(ok(d("sa", "news"))), ["mark", "talk"]); no(d("other", "news"), "NOT_FOUND"); no(d("nobody", "news"), "LOGIN");
   no(call("part", "news", { id: ok(call("sa", "saveLesson", { lesson: basics(f) })).id }), "NOT_FOUND"); no(call("part", "news", {}), "NOT_FOUND");
   ok(d("part", "news")); const users = f.sheet("Users").data, me = users.find(u => u[0] === "U-part"); me[users[0].indexOf("status")] = "Stopped";
   no(d("part", "listComments"), "LOGIN"); f.clock.skew += 61000; no(d("part", "news"), "LOGIN");

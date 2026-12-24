@@ -66,7 +66,7 @@
       }
       draw();
       fill(root, h("header", { class: "top" }, h("strong", { class: "brand" }, APP), h("div", { class: "row" }, h("span", { class: "prog" }, me.name),
-        API.hasLogin ? h("button", { type: "button", class: "text", onclick: function () { API.logout(); drafts = {}; me = null; showLogin(); } }, "Log out") : null)), sampleBar(),
+        API.hasLogin ? h("button", { type: "button", class: "text", onclick: function () { API.logout(); drafts = {}; try { sessionStorage.removeItem("clp-answers"); } catch (e) {} me = null; showLogin(); } }, "Log out") : null)), sampleBar(),
         h("main", { class: "listpage" }, h("h1", { class: "sr" }, "Lessons"), h("div", { class: "tools" }, boxPicker(), sort, state,
           me.canCreate ? h("a", { class: "add", href: "#/new" }, "+ New lesson") : null), grid));
     }).catch(problem);
@@ -97,9 +97,12 @@
   // ---------- Lesson page ----------
   function showLesson(v, id, wanted) {
     loading();
-    Promise.all([API.getLesson(id), API.listComments(id)]).then(function (r) {
+    var talking = API.hasLogin && ["discussion", "manage", "present"].indexOf(wanted) > -1;
+    Promise.all([API.getLesson(id), API.listComments(id), talking ? API.getDiscussion(id) : null]).then(function (r) {
       if (v !== visit) return;
-      if (r[0].canManage && (wanted === "manage" || (r[0].state === "Draft" && !wanted))) return showManage(r[0]);
+      if (r[0].canGuide && wanted === "present") return showPresent(r[0], r[2]);
+      if (r[0].canGuide && wanted === "manage") return showManage(r[0], r[2]);
+      if (r[0].canManage && r[0].state === "Draft" && !wanted) { location.replace(link(r[0], "manage")); return; }
       if (r[0].canManage && wanted === "edit") return showForm(v, r[0]);
       if (!r[0].video) throw new Error("This lesson has no video yet.");
       var lesson = r[0], stage = STAGES.filter(function (s) { return s.toLowerCase() === wanted; })[0] || (STAGES.indexOf(lesson.state) > -1 ? lesson.state : lesson.state === "Draft" ? "Before" : "Reflection");
@@ -107,8 +110,9 @@
       var prog = h("span", { class: "prog" });
       function drawProgress(l) { prog.textContent = "Your progress: " + count(l.progress) + " / 3"; }
       drawProgress(lesson);
-      var head = lessonHead(lesson, stage, h("div", { class: "prog" }, prog, lesson.canManage ? h("a", { class: "manage", href: link(lesson, "manage") }, "Manage") : null));
-      if (stage === "Before") before(lesson, r[1], head, drawProgress);
+      var head = lessonHead(lesson, stage, h("div", { class: "prog" }, prog, lesson.canGuide ? h("a", { class: "manage", href: link(lesson, "manage") }, "Manage") : null));
+      if (stage === "Discussion" && API.hasLogin && !r[2]) return API.getDiscussion(id).then(function (d) { if (v === visit) before(lesson, r[1], head, drawProgress, d); });
+      if (stage === "Before" || (stage === "Discussion" && r[2])) before(lesson, r[1], head, drawProgress, stage === "Discussion" ? r[2] : null);
       else fill(root, head, sampleBar(), h("main", { class: "soon" }, h("h1", null, stage), h("p", null, "This part is not ready yet."),
         h("a", { class: "go", href: link(lesson, "Before") }, "See video and comments")));
     }).catch(problem);
@@ -177,23 +181,65 @@
   }
 
   // ---------- Manage tab ----------
-  function showManage(lesson) {
+  function showManage(lesson, talk) {
+    if (leave) { leave(); leave = null; }
     document.title = "Manage - " + lesson.theme + " - " + APP;
     var note = flash, err = h("p", { class: "err", role: "alert" }), draft = lesson.state === "Draft"; flash = "";
     var pick = h("select", { "aria-label": "Change status", onchange: function () {
       var to = pick.value; pick.disabled = true; err.textContent = "";
-      API.setState(lesson.id, to).then(function (l) { flash = "Status changed."; showManage(l); }, function (e) { if (e.code === "LOGIN") return problem(e); err.textContent = e.message; pick.value = ""; pick.disabled = false; });
+      API.setState(lesson.id, to).then(function (l) { flash = "Status changed."; return API.getDiscussion(l.id).then(function (d) { if (page.isConnected) showManage(l, d); }); }, function (e) { if (e.code === "LOGIN") return problem(e); err.textContent = e.message; pick.value = ""; pick.disabled = false; });
     } });
     options(pick, [["", "Change", true], ["Auto", "Follow the CPD date"]].concat(STAGES.map(function (s) { return [s, s]; }), [["Done", "Done"], ["Draft", "Draft (hide from participants)"]]), "");
-    fill(root, lessonHead(lesson, "", h("div", { class: "prog" }, lesson.school)),
-      h("main", { class: "managepage" },
+    var groups = h("div", { class: "stackin" });
+    function drawGroups(d) {
+      talk = d;
+      fill(groups, d.questions.length ? d.questions.map(function (q, i) {
+        return h("div", { class: "stackin" }, h("p", null, h("b", null, (d.questions.length > 1 ? i + 1 + ". " : "") + q.text)), q.answers.length ? q.answers.map(function (a) {
+          return h("div", { class: "other" }, h("b", null, "Group " + a.group), h("span", { class: "n" }, " · " + a.by + " · saved " + hour(a.at)), h("p", { class: "tx" }, a.text));
+        }) : h("p", { class: "small" }, "No answers yet."));
+      }) : h("p", { class: "small" }, "Set a Guiding Question first."));
+      present.hidden = !d.questions.length;
+    }
+    var present = h("a", { class: "primary present-link", href: link(lesson, "present") }, "Present (project on screen)");
+    var asked = questionBox(lesson, function () { return talk; }, drawGroups); drawGroups(talk);
+    leave = followDiscussion(lesson, function (d) { drawGroups(d); asked.update(); });
+    var page = h("main", { class: "managepage" },
         h("div", { class: "tabs", role: "tablist" }, h("a", { role: "tab", "aria-selected": "false", href: lesson.video ? link(lesson, "Before") : null }, "Overview"), h("span", { role: "tab", "aria-selected": "true" }, "Manage")),
         note ? h("p", { class: "okmsg", role: "status" }, note) : null,
-        h("section", { class: "box" }, h("h2", null, "Lesson settings"),
+        h("div", { class: "columns" }, h("div", null, lesson.canManage ? h("section", { class: "box" }, h("h2", null, "Lesson settings"),
           h("p", { class: "small" }, draft ? "This is a draft. Participants cannot see it. Complete it and publish." : "Status follows the CPD date automatically. You can also change it by hand."),
           h("div", { class: "row" }, "Status: ", h("span", { class: "tag s-" + lesson.state }, lesson.state), lesson.stateByHand ? h("span", { class: "small" }, "changed by hand") : null, draft ? null : pick), err,
           h("p", null, when(lesson) + " · YouTube link: " + (lesson.video ? "OK" : "not set") + " · Lesson plan: " + (lesson.files.length ? lesson.files.length + (lesson.files.length > 1 ? " files" : " file") : "none")),
-          h("div", { class: "row" }, h("a", { class: "go", href: link(lesson, "edit") }, draft ? "Edit and publish" : "Edit lesson info")))));
+          h("div", { class: "row" }, h("a", { class: "go", href: link(lesson, "edit") }, draft ? "Edit and publish" : "Edit lesson info"))) : null, asked.el),
+        h("div", null, h("section", { class: "box" }, h("h2", null, "Group answers (Discussion)"), h("p", { class: "small" }, "All groups. New answers appear by themselves."), groups, h("div", { class: "row" }, present)))));
+    fill(root, lessonHead(lesson, "", h("div", { class: "prog" }, lesson.school)), page);
+  }
+  function questionBox(lesson, talk, saved) {
+    var body = h("div", { class: "stackin" }), editing = false;
+    function view() {
+      editing = false; var q = talk().questions;
+      fill(body, q.length ? h("ol", { class: "gqlist" + (q.length > 1 ? "" : " one") }, q.map(function (x) { return h("li", null, x.text); })) : null,
+        h("p", { class: "small" }, (q.length ? "" : "Not set yet. ") + "Participants see the questions when the discussion opens."), h("div", { class: "row" }, h("button", { type: "button", class: "go", onclick: edit }, q.length ? "Edit" : "Set the questions")));
+    }
+    function edit() {
+      editing = true;
+      var now = talk().questions, known = now.map(function (x) { return x.id; }), rows = h("div", { class: "stackin" }), err = h("p", { class: "err", role: "alert" });
+      var more = h("button", { type: "button", class: "text", onclick: function () { line({ id: "", text: "" }).focus(); } }, "+ Add a question"), save = h("button", { type: "submit", class: "primary" }, "Save");
+      function line(x) {
+        var t = h("textarea", { rows: "2", maxlength: "300", value: x.text, "data-id": x.id }); rows.appendChild(t); number(); return t;
+      }
+      function number() { Array.prototype.forEach.call(rows.children, function (t, i) { t.setAttribute("aria-label", "Question " + (i + 1)); t.placeholder = "Question " + (i + 1); }); more.hidden = rows.children.length >= talk().max; }
+      (now.length ? now : [{ id: "", text: "" }]).forEach(line);
+      fill(body, h("form", { class: "stackin", onsubmit: function (e) {
+        e.preventDefault(); if (save.disabled) return; save.disabled = true; save.textContent = "Saving..."; err.textContent = "";
+        API.saveQuestions(lesson.id, Array.prototype.map.call(rows.children, function (t) { return { id: t.getAttribute("data-id"), text: t.value }; }), known).then(function (d) { saved(d); view(); }, function (x) {
+          if (x.code === "LOGIN") return problem(x); err.textContent = x.message; save.disabled = false; save.textContent = "Save";
+        });
+      } }, h("p", { class: "small" }, "Up to " + talk().max + ". To remove a question, leave it empty."), rows, more, err, h("div", { class: "row" }, save, h("button", { type: "button", class: "text", onclick: view }, "Cancel"))));
+      rows.firstChild.focus();
+    }
+    view();
+    return { el: h("section", { class: "box" }, h("h2", null, "Guiding Questions"), body), update: function () { if (!editing) view(); } };
   }
 
   // ---------- New lesson and editing ----------
@@ -316,7 +362,8 @@
     }).catch(problem);
   }
 
-  function before(lesson, comments, head, drawProgress) {
+  // The page with the video and the comments: "Before", and "Discussion" when talk (the discussion data) is given.
+  function before(lesson, comments, head, drawProgress, talk) {
     var filter = { mine: false, type: "", person: "", criterion: 0 }, open = null; // open: { id, mode } for reply, edit, delete
     var draft = drafts[lesson.id] || (drafts[lesson.id] = { type: "Good", criterion: 0, text: "", sec: null });
     var pausedByUs = false;
@@ -347,13 +394,17 @@
     var timer = setInterval(tick, 500);
 
     // New comments of the others: asks every few seconds while the page is on the screen, less often when the back end is slow.
-    var EVERY = 5000, gone = false, asking = false, mark = null, next = 0;
+    var EVERY = 5000, gone = false, asking = false, mark = null, talked = null, next = 0;
+    var panel = talk ? discussionPanel(lesson, talk, drawProgress) : null;
     function later(ms) { clearTimeout(next); if (!gone && API.hasLogin) next = setTimeout(ask, ms); }
     function ask() {
       if (gone || asking || document.hidden) return; // wake() starts it again
       asking = true; var began = Date.now(), wait = 30000;
       API.news(lesson.id).then(function (d) {
         wait = Math.max(EVERY, (Date.now() - began) * 2) + Math.random() * 1000;
+        if (gone || !panel || d.talk === talked) return d;
+        return API.getDiscussion(lesson.id).then(function (t) { if (!gone) { talked = d.talk; panel.update(t); } return d; });
+      }).then(function (d) {
         if (gone || d.mark === mark) return;
         if (busyList()) return; // not while the person is writing in the list: tries again next time
         return API.listComments(lesson.id).then(function () { if (gone || busyList()) return; mark = d.mark; return reload(null, true); });
@@ -480,7 +531,20 @@
         return !on || (!c.deleted && (!filter.mine || c.mine) && (!filter.type || c.type === filter.type) && (!filter.person || c.authorId === filter.person) && (!filter.criterion || c.criterion === filter.criterion));
       });
       title.textContent = "Comments (" + (on ? shown.length + " of " + live.length : live.length) + ")";
-      fill(items, shown.length ? shown.map(item) : h("p", { class: "empty" }, on ? "No comments match." : "No comments yet. Write the first one."));
+      fill(items, shown.length ? (panel ? folded(shown) : shown.map(item)) : h("p", { class: "empty" }, on ? "No comments match." : "No comments yet. Write the first one."));
+    }
+    // In the discussion the comments are in one fold for each criterion. The one with the most comments is open first.
+    var order = [], unfolded = {};
+    function folded(shown) {
+      var by = {}; shown.forEach(function (c) { (by[c.criterion] = by[c.criterion] || []).push(c); });
+      var fresh = Object.keys(by).filter(function (k) { return order.indexOf(k) < 0; }).sort(function (a, b) { return by[b].length - by[a].length || a - b; });
+      if (!order.length && fresh.length) unfolded[fresh[0]] = true;
+      order = order.concat(fresh);
+      return order.filter(function (k) { return by[k]; }).map(function (k) {
+        var cr = criterion(+k), n = by[k].filter(function (c) { return !c.deleted; }).length;
+        return h("section", { class: "fold" }, h("button", { type: "button", class: "foldtop", "aria-expanded": !!unfolded[k] + "", onclick: function () { unfolded[k] = !unfolded[k]; drawList(); } },
+          h("span", { "aria-hidden": "true" }, unfolded[k] ? "▾ " : "▸ "), "Criterion " + k + (cr ? " · " + cr.name : "") + " (" + n + ")"), unfolded[k] ? by[k].map(item) : null);
+      });
     }
     function setOpen(id, mode) { open = open && open.id === id && open.mode === mode ? null : { id: id, mode: mode }; drawList(); var t = items.querySelector(".sub textarea"); if (t) t.focus({ preventScroll: true }); }
     function item(c) {
@@ -541,9 +605,161 @@
     function oops(x) { if (x.code === "LOGIN") return problem(x); msg.textContent = x.message; }
 
     hint(); drawList();
+    var listBox = h("section", { class: "list" }, h("div", { class: "listtop" }, title, API.hasLogin ? again : null), h("div", { class: "chips" }, fMine, fGood, fImp, fWho, fCrit), items);
+    if (panel) {
+      var main = h("main", { class: "lesson talk" }), toC = h("button", { type: "button", onclick: function () { side(false); } }, "Comments"), toA = h("button", { type: "button", onclick: function () { side(true); } }, "Group answer");
+      var side = function (answer) { main.classList.toggle("answering", answer); toC.setAttribute("aria-pressed", !answer); toA.setAttribute("aria-pressed", answer); };
+      side(false);
+      add(main, [h("div", { class: "left" }, h("div", { class: "video" }, box, h("div", { class: "ctl" }, line, now, " · white marks = comments"), warn), info),
+        h("div", { class: "middle" }, panel.questions, h("div", { class: "switch", role: "group", "aria-label": "Show" }, toC, toA), listBox, msg), panel.answers]);
+      return fill(root, head, main);
+    }
     fill(root, head, sampleBar(), h("main", { class: "lesson" },
       h("div", { class: "left" }, h("div", { class: "video" }, box, h("div", { class: "ctl" }, line, now, " · white marks = comments"), warn), info),
-      h("div", { class: "side" }, h("section", { class: "list" }, h("div", { class: "listtop" }, title, API.hasLogin ? again : null), h("div", { class: "chips" }, fMine, fGood, fImp, fWho, fCrit), items), form)));
+      h("div", { class: "side" }, listBox, form)));
+  }
+
+  // ---------- Discussion: Guiding Questions, "I joined" and the group's answers ----------
+  // What a person is writing stays on this device until it is saved, also when the phone loads the page again.
+  function kept(key, value) {
+    try {
+      var all = JSON.parse(sessionStorage.getItem("clp-answers")) || {};
+      if (value === undefined) return all[key] || null;
+      if (value) all[key] = value; else delete all[key];
+      sessionStorage.setItem("clp-answers", JSON.stringify(all));
+    } catch (e) {}
+    return null;
+  }
+  function hour(ms) { var d = new Date(ms); return (d.getHours() < 10 ? "0" : "") + d.getHours() + ":" + (d.getMinutes() < 10 ? "0" : "") + d.getMinutes(); }
+  function discussionPanel(lesson, data, drawProgress) {
+    var questions = h("section", { class: "gqs" }), cards = {}, sending = false;
+    var joined = h("div", { class: "row" }), msg = h("p", { class: "msg", role: "alert" }), closed = h("p", { class: "small" });
+    var pick = h("select", { id: "group", onchange: function () { send({ group: +pick.value }); } }), list = h("div", { class: "answers" });
+    var groupBox = h("div", { class: "field" }, h("label", { for: "group" }, "Your group"), pick);
+    var help = h("p", { class: "small" }, "One person writes for the group. The other members can read the saved answer.");
+    var answers = h("section", { class: "answerside" }, joined, h("h2", null, "Group answer"), closed, groupBox, help, msg, list);
+
+    function send(v) {
+      if (sending) return; sending = true; msg.textContent = ""; pick.disabled = true;
+      joined.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+      API.setAttendance(lesson.id, v).then(function (d) { sending = false; lesson.progress.joined = d.me.joined; drawProgress(lesson); update(d); }, function (x) {
+        sending = false; if (x.code === "LOGIN") return problem(x);
+        update(data); msg.textContent = x.message;
+      });
+    }
+    function drawJoined() {
+      if (!data.open && !data.me.joined) return fill(joined);
+      var name = data.today ? "I joined today's CPD" : "I joined the CPD";
+      fill(joined, data.me.joined ? [h("span", { class: "joined" }, "✓ " + name), data.open ? h("button", { type: "button", class: "text", onclick: function () { send({ joined: false }); } }, "Undo") : null]
+        : h("button", { type: "button", class: "join", onclick: function (e) { e.target.textContent = "Saving..."; send({ joined: true }); } }, name));
+    }
+    function update(d) {
+      data = d;
+      var asked = d.questions.length > 0;
+      fill(questions, h("h2", null, d.questions.length > 1 ? "Guiding Questions" : "Guiding Question"),
+        asked ? h("ol", { class: d.questions.length > 1 ? "" : "one" }, d.questions.map(function (q) { return h("li", null, q.text); }))
+          : h("p", null, d.started ? "Not set yet." : "You will see it here when the discussion opens."),
+        lesson.canGuide && !asked ? h("a", { class: "u", href: link(lesson, "manage") }, "Set it in Manage") : null);
+      if (sending) return; // the answer to the tap comes next
+      drawJoined();
+      closed.textContent = d.open ? "" : d.started ? "The discussion is closed. You can read the answers." : lesson.cpdDate && lesson.days > 0 ? "The discussion opens on the CPD day: " + day(lesson.cpdDate) + "." : "The discussion is not open yet.";
+      groupBox.hidden = !d.open; help.hidden = !d.open || !asked; pick.disabled = false;
+      if (document.activeElement !== pick || +pick.value !== d.me.group) {
+        var g = [["0", "Choose your group", true]]; for (var i = 1; i <= d.groups; i++) g.push([String(i), "Group " + i]);
+        options(pick, g, String(d.me.group));
+      }
+      Object.keys(cards).forEach(function (id) { if (!d.questions.some(function (q) { return q.id === id; })) { cards[id].el.remove(); delete cards[id]; } });
+      if (d.started) d.questions.forEach(function (q, i) {
+        if (!cards[q.id]) cards[q.id] = answerCard(q.id);
+        cards[q.id].update(q, i + 1);
+        if (list.children[i] !== cards[q.id].el) list.insertBefore(cards[q.id].el, list.children[i] || null); // moves only when the order changed, so that writing goes on
+      });
+    }
+    function answerCard(id) {
+      var q, group = 0, busyNow = false;
+      var head = h("p", { class: "ask" }), own = h("div", { class: "own" }), others = h("div", { class: "others" }), err = h("p", { class: "msg", role: "alert" }), clash = h("div", { class: "clash", hidden: true });
+      var t = h("textarea", { rows: "4", maxlength: "2000", placeholder: "Write the group's answer...", oninput: function () { var k = kept(key()) || { rev: rev() }; k.text = t.value; kept(key(), k.text || k.editing ? k : null); draw(); } });
+      var save = h("button", { type: "submit", class: "primary" }, "Save"), cancel = h("button", { type: "button", class: "text", onclick: function () { kept(key(), null); err.textContent = ""; draw(); } }, "Cancel");
+      var form = h("form", { class: "write", onsubmit: function (e) { e.preventDefault(); store(); } }, t, err, h("div", { class: "row" }, save, cancel));
+      var el = h("article", { class: "answer" }, head, own, clash, form, others);
+      function key() { return lesson.id + "/" + id + "/" + group; }
+      function mine() { return q.answers.filter(function (a) { return a.group === group; })[0]; }
+      function rev() { var m = group && mine(); return m ? m.rev : 0; }
+      function store() {
+        if (busyNow) return; var k = kept(key()) || { rev: rev() }, was = key();
+        busyNow = true; save.disabled = t.readOnly = true; save.textContent = "Saving..."; err.textContent = "";
+        API.saveAnswer(lesson.id, { gq: id, group: group, rev: k.rev, text: t.value }).then(function (d) { done(); kept(was, null); update(d); }, function (x) {
+          done(); if (x.code === "LOGIN") return problem(x);
+          if (["CONFLICT", "CHANGED", "NOT_FOUND", "CLOSED"].indexOf(x.code) < 0) { err.textContent = x.message; return; }
+          return API.getDiscussion(lesson.id).then(function (d) { update(d); if (x.code !== "CONFLICT") err.textContent = msg.textContent = x.message; }, function () { err.textContent = x.message; });
+        });
+        function done() { busyNow = false; save.disabled = t.readOnly = false; save.textContent = "Save"; }
+      }
+      function draw() {
+        if (busyNow) return;
+        var m = group ? mine() : null, k = group ? kept(key()) : null, writing = data.open && group && (!m || k), newer = m && k && m.rev !== k.rev;
+        fill(own, m && !k ? [h("p", { class: "n" }, "Group " + group + " · " + m.by + " · saved " + hour(m.at)), h("p", { class: "tx" }, m.text),
+          data.open ? h("button", { type: "button", class: "text", onclick: function () { kept(key(), { rev: m.rev, text: m.text, editing: true }); draw(); t.focus(); } }, "Edit") : null] : null);
+        form.hidden = !writing; cancel.hidden = !m || !!newer;
+        t.setAttribute("aria-label", "Group answer to: " + q.text);
+        var text = k ? k.text || "" : ""; if (writing && t.value !== text) t.value = text;
+        clash.hidden = !newer;
+        if (newer) fill(clash, h("p", null, h("b", null, m.by + " saved an answer for your group first:")), h("p", { class: "tx" }, m.text), h("p", { class: "small" }, "Your text is below and is not saved yet."),
+          h("div", { class: "row" }, h("button", { type: "button", class: "go", onclick: function () { kept(key(), null); draw(); } }, "Keep the saved answer"),
+            h("button", { type: "button", class: "go", onclick: function () { k.rev = m.rev; k.editing = true; k.text = m.text + "\n" + k.text; kept(key(), k); draw(); t.focus(); } }, "Put both together"),
+            h("button", { type: "button", class: "go", onclick: function () { k.rev = m.rev; k.editing = true; kept(key(), k); draw(); store(); } }, "Use my text")));
+        save.hidden = !!newer;
+        var rest = q.answers.filter(function (a) { return a.group !== group; }), n = q.saved - (m ? 1 : 0);
+        fill(others, q.hidden ? h("p", { class: "small" }, n ? n + (n > 1 ? " groups have" : " group has") + " saved an answer. Save yours to see " + (n > 1 ? "them." : "it.") : !data.open ? "" : group ? "You can see the other groups after your group saves an answer." : "Choose your group to write an answer.")
+          : rest.length ? rest.map(function (a) { return h("div", { class: "other" }, h("b", null, "Group " + a.group), h("p", { class: "tx" }, a.text)); }) : h("p", { class: "small" }, data.open ? "No answers from other groups yet." : m ? "" : "No answers."));
+      }
+      return { el: el, update: function (now, no) {
+        if (group !== data.me.group) err.textContent = "";
+        q = now; group = busyNow ? group : data.me.group; fill(head, h("b", null, data.questions.length > 1 ? no + ". " : ""), q.text); draw();
+      } };
+    }
+    update(data);
+    return { questions: questions, answers: answers, update: update };
+  }
+
+  // Calls again(data) whenever the discussion changes. Stops when the person leaves the page.
+  function followDiscussion(lesson, again) {
+    var gone = false, asking = false, talked = null, next = 0;
+    function ask() {
+      if (gone || asking || document.hidden) return;
+      asking = true; var began = Date.now(), wait = 30000;
+      API.news(lesson.id).then(function (d) {
+        wait = Math.max(5000, (Date.now() - began) * 2) + Math.random() * 1000;
+        if (!gone && d.talk !== talked) return API.getDiscussion(lesson.id).then(function (t) { talked = d.talk; if (!gone) again(t); });
+      }).catch(function (x) { if (!gone && x.code === "LOGIN") problem(x); }).then(function () { asking = false; clearTimeout(next); if (!gone) next = setTimeout(ask, wait); });
+    }
+    function wake() { if (!document.hidden) { clearTimeout(next); ask(); } }
+    document.addEventListener("visibilitychange", wake); next = setTimeout(ask, 1500);
+    return function () { gone = true; clearTimeout(next); document.removeEventListener("visibilitychange", wake); };
+  }
+
+  // ---------- Present: for the projector. Questions and group numbers only, no names. ----------
+  function showPresent(lesson, data) {
+    document.title = "Present - " + lesson.theme + " - " + APP;
+    var at = 0, only = 0, page = h("main", { class: "present" });
+    function go(n) { at = n; only = 0; draw(); }
+    function draw() {
+      var all = data.questions; at = Math.max(0, Math.min(at, all.length - 1)); var q = all[at];
+      var shown = q ? q.answers.filter(function (a) { return !only || a.group === only; }) : [];
+      fill(page, h("div", { class: "pbar" }, h("a", { href: link(lesson, "manage") }, "← Close"),
+          all.length > 1 ? h("div", { class: "row" }, h("button", { type: "button", disabled: at === 0, onclick: function () { go(at - 1); } }, "Previous"), h("span", null, "Question " + (at + 1) + " of " + all.length), h("button", { type: "button", disabled: at === all.length - 1, onclick: function () { go(at + 1); } }, "Next")) : null,
+          document.documentElement.requestFullscreen ? h("button", { type: "button", onclick: function () { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(function () {}); } }, "Full screen") : null),
+        h("h1", null, q ? q.text : "The Guiding Question is not set yet."),
+        q ? h("div", { class: "pcards" + (shown.length === 1 ? " single" : "") }, shown.length ? shown.map(function (a) {
+          return h("button", { type: "button", class: "pcard", "aria-label": (only ? "Show all groups" : "Show only group " + a.group), onclick: function () { only = only ? 0 : a.group; draw(); } }, h("b", null, "Group " + a.group), h("span", null, a.text));
+        }) : h("p", { class: "pnone" }, "No answers yet.")) : null,
+        only ? h("p", { class: "phint" }, "Tap the answer to see all groups.") : null);
+    }
+    function keys(e) { if (e.key === "ArrowRight") go(at + 1); if (e.key === "ArrowLeft") go(at - 1); }
+    document.addEventListener("keydown", keys);
+    var stop = followDiscussion(lesson, function (d) { if (JSON.stringify(d.questions) !== JSON.stringify(data.questions)) { data = d; draw(); } });
+    leave = function () { stop(); document.removeEventListener("keydown", keys); if (document.fullscreenElement) document.exitFullscreen(); };
+    fill(root, page); draw();
   }
 
   // ---------- Login ----------

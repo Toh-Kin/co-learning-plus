@@ -105,7 +105,13 @@ window.CLP_API = (function () {
       return done(db.comments.filter(function (c) { return c.lesson === lessonId && (!c.deleted || c.replies.length); })
         .sort(function (a, b) { return a.sec - b.sec; }).map(commentView));
     },
-    news: function (lessonId) { return call("news", { id: lessonId }); }, // a mark that changes when the comments change
+    news: function (lessonId) { return call("news", { id: lessonId }); }, // two marks: one changes with the comments, one with the discussion
+    getDiscussion: function (lessonId) { return call("getDiscussion", { id: lessonId }); },
+    setAttendance: function (lessonId, v) { // v.group or v.joined
+      return call("setAttendance", { id: lessonId, group: v.group, joined: v.joined }).then(function (d) { if (seen[lessonId]) seen[lessonId].progress.joined = d.me.joined; return d; });
+    },
+    saveAnswer: function (lessonId, v) { return call("saveAnswer", { id: lessonId, gq: v.gq, group: v.group, rev: v.rev, text: v.text }); },
+    saveQuestions: function (lessonId, questions, known) { return call("saveQuestions", { id: lessonId, questions: questions, known: known }); },
     addComment: function (lessonId, v) { // v.key: the same for every try, so that a comment is never saved twice
       if (URL) return change("addComment", lessonId, { type: v.type, criterion: v.criterion, text: v.text, sec: v.sec, key: v.key });
       var m = check(v); if (m) return fail(m);
