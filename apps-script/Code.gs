@@ -315,7 +315,7 @@ function setup() {
   choicesFrom_("Users", "school_id", "Schools", "school_id");
   choicesFrom_("Schools", "box_id", "Boxes", "box_id");
 
-  if (!rows_("Boxes").length) append_("Boxes", { box_id: "BOX1", name: "Pilot", status: "Active" });
+  sortBoxes_();
   if (!rows_("Settings").length) append_("Settings", { key: "app_url", value: "https://toh-kin.github.io/co-learning-plus/", note: "Address of the app, used in emails" });
   if (!rows_("Criteria").length) FIRST_CRITERIA.forEach(function (c, i) {
     append_("Criteria", { set_id: "RP", set_name: "Rwanda Primary", version: 1, no: i + 1, short_name: c[0], good: c[1], improvement: c[2], status: "Active" });
@@ -330,6 +330,21 @@ function setup() {
   setupTrigger_("onAdminEdit", function (t) { return t.forSpreadsheet(book).onEdit(); });
   console.log("Registration form: " + formUrl);
   console.log("Setup is done. Open the admin data here: " + book.getUrl());
+}
+// A TTC and its demonstration school share one box: "RUB-TTC" and "RUB-DS" go to the box "RUB".
+// Only schools with no box yet, or in the first temporary box (BOX1), are moved.
+function sortBoxes_() {
+  var move = rows_("Schools").filter(function (s) { return (s.box_id === "" || s.box_id === "BOX1") && /^[A-Z]+-(TTC|DS)$/.test(s.school_id); });
+  if (!move.length) return;
+  var names = {}, have = rows_("Boxes").map(function (b) { return String(b.box_id); });
+  move.forEach(function (s) { var id = s.school_id.split("-")[0]; (names[id] = names[id] || []).push(s.name); });
+  Object.keys(names).forEach(function (id) {
+    if (have.indexOf(id) < 0) append_("Boxes", { box_id: id, name: names[id].join(" & "), status: "Active" });
+  });
+  SpreadsheetApp.flush(); // the box must be in the list before a school can use it
+  move.forEach(function (s) { set_("Schools", s, "box_id", s.school_id.split("-")[0]); });
+  if (rows_("Schools").some(function (s) { return s.box_id === "BOX1"; })) return;
+  rows_("Boxes").forEach(function (b) { if (b.box_id === "BOX1") set_("Boxes", b, "status", "Archived"); });
 }
 function setupForm_(props, book) {
   var id = props.getProperty("FORM_ID");

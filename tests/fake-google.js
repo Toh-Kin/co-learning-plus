@@ -67,6 +67,7 @@ module.exports = function () {
       this.sheet("Schools").appendRow(["S1", "Sample TTC", "TTC", "BOX1", "Active"]);
       this.sheet("Schools").appendRow(["S2", "Sample DS", "DS", "BOX1", "Active"]);
       this.sheet("Schools").appendRow(["S3", "Other School", "DS", "BOX2", "Active"]);
+      this.sheet("Boxes").appendRow(["BOX1", "Pilot", "", "Active"]);
       this.sheet("Boxes").appendRow(["BOX2", "Other", "", "Active"]);
       [["U-1", "c.mugisha@example.com", "C. Mugisha", "S1", "Participant", "", "Active"],
        ["U-2", "a.mukamana@example.com", "A. Mukamana", "S1", "School Admin", "", "Active"],

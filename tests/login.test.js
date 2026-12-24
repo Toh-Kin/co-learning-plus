@@ -82,3 +82,14 @@ test("broken requests get a plain error", () => {
   f.state.locked = true; assert.equal(code(f.call("requestCode", { email: "c.mugisha@example.com" })), "BUSY");
   assert.deepEqual(f.errors, []);
 });
+test("schools are put in one box per area, and areas cannot see each other", () => {
+  const f = fake(); f.g.setup();
+  f.sheet("Boxes").appendRow(["BOX1", "Pilot", "", "Active"]);
+  [["AAA-TTC", "TTC A", "TTC"], ["AAA-DS", "GS A", "DS"], ["BBB-TTC", "TTC B", "TTC"], ["BBB-DS", "GS B", "DS"]].forEach(r => f.sheet("Schools").appendRow(r.concat("BOX1", "Active")));
+  for (let i = 0; i < 2; i++) { f.g.book_ = null; f.g.setup(); }
+  assert.deepEqual(f.sheet("Boxes").data.slice(1).map(r => [r[0], r[1], r[3]]), [["BOX1", "Pilot", "Archived"], ["AAA", "TTC A & GS A", "Active"], ["BBB", "TTC B & GS B", "Active"]]);
+  [["U-1", "a@example.com", "A", "AAA-TTC", "Participant"], ["U-2", "b@example.com", "B", "AAA-DS", "School Admin"], ["U-3", "c@example.com", "C", "BBB-DS", "Ambassador"]].forEach(r => f.sheet("Users").appendRow(r.concat("", "Active", "", "")));
+  const a = login(f, "a@example.com").token, b = login(f, "b@example.com").token, c = login(f, "c@example.com").token, k = login(f, "kin@example.com").token;
+  const see = (t, boxId) => f.call("getBox", { boxId }, t).ok;
+  assert.deepEqual([a, b, c, k].map(t => [see(t, "AAA"), see(t, "BBB"), see(t, "BOX1")]), [[true, false, false], [true, false, false], [false, true, false], [true, true, false]]);
+});
