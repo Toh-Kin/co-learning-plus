@@ -4,11 +4,12 @@ const fs = require("fs"), path = require("path"), vm = require("vm"), crypto = r
 module.exports = function () {
   const books = {}, props = {}, cache = {}, mails = [], errors = [], logs = [], clock = { skew: 0 }, state = { quota: 1500, locked: false };
   const now = () => Date.now() + clock.skew;
+  let sheetIds = 0;
   function Sheet(name) {
-    const data = [];
+    const data = [], sheetId = ++sheetIds;
     const pad = () => { const w = Math.max(0, ...data.map(r => r.length)); data.forEach(r => { while (r.length < w) r.push(""); }); };
     const api = {
-      name, data,
+      name, data, getSheetId: () => sheetId, getName: () => api.name, setName: n => { api.name = n; },
       getLastRow: () => data.length, getLastColumn: () => (data[0] || []).length, getMaxRows: () => 1000,
       getDataRange: () => ({ getValues: () => { pad(); return data.length ? data.map(r => r.slice()) : [[""]]; } }),
       appendRow: r => { data.push(r.slice()); }, deleteRow: n => { data.splice(n - 1, 1); }, setFrozenRows() {},
@@ -27,11 +28,16 @@ module.exports = function () {
   function Book(id) {
     let sheets = [Sheet("Sheet1")];
     return {
-      getId: () => id, getUrl: () => "https://example.com/" + id, setSpreadsheetTimeZone() {},
+      getSheets: () => sheets.slice(), getId: () => id, getUrl: () => "https://example.com/" + id, setSpreadsheetTimeZone() {},
       getSheetByName: n => sheets.find(s => s.name === n) || null,
       insertSheet: n => { const s = Sheet(n); sheets.push(s); return s; }, deleteSheet: s => { sheets = sheets.filter(x => x !== s); }
     };
   }
+  const form = { items: [], id: "form1", made: 0 }, triggers = [];
+  const chain = extra => new Proxy(extra, { get: (t, k) => k in t ? t[k] : () => chain(t) });
+  const item = () => { const i = chain({ title: "", choices: [], setTitle: t => { i0.title = t; return i; }, setChoiceValues: c => { if (!c.length) throw new Error("No choices"); i0.choices = c; return i; }, getTitle: () => i0.title, asListItem: () => i }); const i0 = { title: "", choices: [] }; form.items.push(i0); i0.api = i; return i; };
+  const formApi = chain({ getId: () => form.id, getPublishedUrl: () => "https://example.com/form", addTextItem: item, addListItem: item, addMultipleChoiceItem: item,
+    getItems: () => form.items.map(i => i.api), setDestination: (t, id) => { books[id].insertSheet("フォームの回答 1"); } });
   const rule = { requireValueInList: () => rule, requireValueInRange: () => rule, setAllowInvalid: () => rule, build: () => ({}) };
   class FakeDate extends Date { constructor(...a) { a.length ? super(...a) : super(now()); } static now() { return now(); } }
   const g = {
@@ -42,6 +48,8 @@ module.exports = function () {
     CacheService: { getScriptCache: () => ({ get: k => cache[k] && cache[k].until > now() ? cache[k].v : null, put: (k, v, s) => { cache[k] = { v, until: now() + s * 1000 }; }, remove: k => { delete cache[k]; } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => !state.locked, releaseLock() {} }) },
     MailApp: { getRemainingDailyQuota: () => state.quota, sendEmail: m => mails.push(m) },
+    FormApp: { DestinationType: { SPREADSHEET: 1 }, create: () => { form.made++; return formApi; }, openById: () => formApi, createTextValidation: () => chain({}) },
+    ScriptApp: { getProjectTriggers: () => triggers.map(n => ({ getHandlerFunction: () => n })), newTrigger: n => chain({ create: () => { triggers.push(n); } }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => "Kin@example.com" }) },
     Utilities: { Charset: { UTF_8: 1 }, getUuid: () => crypto.randomUUID(), computeHmacSha256Signature: (t, k) => [...new Int8Array(crypto.createHmac("sha256", k).update(t).digest())] },
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: t => ({ text: t, setMimeType() { return this; } }) }
@@ -49,10 +57,12 @@ module.exports = function () {
   vm.createContext(g);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../apps-script/Code.gs"), "utf8"), g);
   return {
-    g, mails, errors, logs, clock, state, props,
+    g, form, triggers, mails, errors, logs, clock, state, props,
     sheet: n => books[props.ADMIN_SHEET_ID].getSheetByName(n),
     raw: text => { g.book_ = null; return JSON.parse(g.doPost({ postData: { contents: text } }).text); },
     call(action, params, token) { return this.raw(JSON.stringify({ action, params, token })); },
+    submit(answers) { this.g.book_ = null; this.g.onRegister({ response: { getItemResponses: () => Object.keys(answers).map(k => ({ getItem: () => ({ getTitle: () => k }), getResponse: () => answers[k] })) } }); },
+    edit(sheet, by) { this.g.book_ = null; this.g.onAdminEdit({ range: { getSheet: () => this.sheet(sheet) }, user: { getEmail: () => by } }); },
     addSamples() {
       this.sheet("Schools").appendRow(["S1", "Sample TTC", "TTC", "BOX1", "Active"]);
       this.sheet("Schools").appendRow(["S2", "Sample DS", "DS", "BOX1", "Active"]);

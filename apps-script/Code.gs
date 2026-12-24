@@ -8,6 +8,7 @@ var TIME_ZONE = "Africa/Kigali";
 var ROLES = ["Participant", "Ambassador", "School Admin", "Admin", "Super Admin"]; // lowest to highest
 var CODE_MINUTES = 10, CODE_TRIES = 5, CODES_PER_HOUR = 5, CODE_WAIT_SECONDS = 60, SESSION_DAYS = 30;
 var MAIL_RESERVE = 20; // stop sending codes when fewer emails than this are left today
+var REGISTER_MAIL_RESERVE = 200; // stop sending registration emails earlier, so that login codes still work
 
 var SHEETS = {
   Users: ["user_id", "email", "name", "school_id", "role", "requested_role", "status", "created_at", "last_login"],
@@ -16,7 +17,8 @@ var SHEETS = {
   Criteria: ["set_id", "set_name", "version", "no", "short_name", "good", "improvement", "status"],
   Settings: ["key", "value", "note"],
   Sessions: ["token_hash", "user_id", "created_at", "expires_at"],
-  LoginLog: ["time", "user_id", "event"]
+  LoginLog: ["time", "user_id", "event"],
+  RoleChangeLog: ["time", "changed_by", "user_id", "name", "from_role", "to_role"]
 };
 
 // ---------- What the screens can ask for. "role" is the lowest role allowed; no "role" means before login. ----------
@@ -78,7 +80,7 @@ function boxView_(b) { return { id: String(b.box_id), name: b.name }; } // never
 // ---------- Login ----------
 function cleanEmail_(v) {
   var email = String(v || "").trim().toLowerCase();
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail_("BAD_EMAIL", "Check your email address.");
+  if (email.length > 254 || !/^[a-z0-9_][^\s@"'<>(),;:]*@[^\s@"'<>(),;:]+\.[^\s@"'<>(),;:]+$/.test(email)) fail_("BAD_EMAIL", "Check your email address.");
   return email;
 }
 function findByEmail_(email) {
@@ -152,6 +154,87 @@ function startData_(user) {
       return { set: String(c.set_id), version: Number(c.version), no: Number(c.no), name: c.short_name, good: c.good, improvement: c.improvement };
     })
   };
+}
+
+// ---------- Registration (Google Form). The form does not prove who owns an email: the login code does. ----------
+var FORM = { email: "Email", again: "Type your email again", name: "Full name, as in your school records", school: "School", role: "Role you are applying for" };
+var FORM_ROLES = ["Participant", "Ambassador", "School Admin", "Admin"], NEEDS_CHECK = " (an Admin will check)";
+
+function onRegister(e) { // runs by itself when a person sends the form
+  var a = {};
+  e.response.getItemResponses().forEach(function (r) { a[r.getItem().getTitle()] = r.getResponse(); });
+  register_(a);
+}
+function register_(a) {
+  var email = cleanEmail_(a[FORM.email]);
+  if (email !== cleanEmail_(a[FORM.again])) return "EMAILS_DIFFER"; // the form tells people to register again if no email arrives
+  var asked = String(a[FORM.role] || "").replace(NEEDS_CHECK, "");
+  if (FORM_ROLES.indexOf(asked) < 0) asked = ROLES[0];
+  var wanted = asked === ROLES[0] ? "" : asked, isNew = false, user;
+  locked_(function () {
+    user = findByEmail_(email);
+    if (user) { // never change the name, school or role of a person who is already here
+      if (isActive_(user) && wanted && !atLeast_(user, wanted)) set_("Users", user, "requested_role", wanted);
+      return;
+    }
+    var school = rows_("Schools").filter(function (s) { return isActive_(s) && String(s.name) === String(a[FORM.school]); })[0];
+    user = { user_id: newId_("U"), email: email, name: cleanName_(a[FORM.name]), school_id: school ? school.school_id : "", role: ROLES[0], requested_role: wanted, status: "Active", created_at: new Date() };
+    append_("Users", user);
+    isNew = true;
+  });
+  if (!isActive_(user)) return "NOT_ACTIVE";
+  if (MailApp.getRemainingDailyQuota() < REGISTER_MAIL_RESERVE) return "MAIL_LIMIT"; // login codes come first
+  sendRegistered_(user, isNew, wanted);
+  return isNew ? "NEW" : "EXISTING";
+}
+function cleanName_(v) { // no formulas in the sheet and no web links in the email
+  return String(v || "").replace(/[\s]+/g, " ").replace(/[<>\/\\:="@]/g, "").replace(/^[\s+\-']+/, "").trim().slice(0, 80) || "No name";
+}
+function sendRegistered_(user, isNew, wanted) {
+  var school = schoolOf_(user), url = setting_("app_url"), role = role_(user), wait = wanted && !atLeast_(user, wanted);
+  var lines = [
+    ["Hello ", ["b", user.name], ","],
+    [isNew ? "You are registered" : "You are already registered", school ? " at " : "", ["b", school ? school.name : ""], " as ", ["b", role], "."],
+    ["To log in:\n1. Open " + APP_NAME + ": ", ["a", url], "\n2. Enter this email address\n3. Enter the 6-digit code we send you"]
+  ];
+  if (wait) lines.push(["You asked for the role ", ["b", wanted], ". An Admin will check this. Until then, you can use the system as " + (role === "Participant" ? "a " : "") + role + "."]);
+  lines.push(["If you did not register, you can ignore this email."]);
+  function text(p) { return typeof p === "string" ? p : String(p[1]); }
+  function html(p) {
+    var t = text(p).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\n/g, "<br>");
+    return typeof p === "string" ? t : p[0] === "a" ? '<a href="' + t + '">' + t + "</a>" : "<b>" + t + "</b>";
+  }
+  MailApp.sendEmail({
+    to: String(user.email).trim(), name: APP_NAME, subject: "You are registered",
+    body: lines.map(function (l) { return l.map(text).join(""); }).join("\n\n"),
+    htmlBody: lines.map(function (l) { return "<p>" + l.map(html).join("") + "</p>"; }).join("")
+  });
+}
+
+// ---------- Changes made by hand in the admin data ----------
+function onAdminEdit(e) { // runs by itself when an Admin edits the spreadsheet
+  var name = e.range.getSheet().getName();
+  if (name === "Users") locked_(function () { checkUsers_(e.user && e.user.getEmail() || "Unknown"); });
+  if (name === "Schools") updateSchoolChoices_();
+}
+// Compares each role with the last one in the log, so pasted rows are found too.
+function checkUsers_(by) {
+  var last = {};
+  rows_("RoleChangeLog").forEach(function (r) { last[r.user_id] = r.to_role; });
+  rows_("Users").forEach(function (u) {
+    if (u.email === "") return;
+    if (u.user_id === "") { u.user_id = newId_("U"); set_("Users", u, "user_id", u.user_id); }
+    var before = last[u.user_id] || ROLES[0], now = role_(u);
+    if (now === before) return;
+    append_("RoleChangeLog", { time: new Date(), changed_by: by, user_id: u.user_id, name: u.name, from_role: before, to_role: now });
+    last[u.user_id] = now;
+  });
+}
+function schoolNames_() { return rows_("Schools").filter(isActive_).map(function (s) { return String(s.name); }).filter(Boolean); }
+function updateSchoolChoices_() {
+  var id = PropertiesService.getScriptProperties().getProperty("FORM_ID"), names = schoolNames_();
+  if (!id || !names.length) return;
+  FormApp.openById(id).getItems().forEach(function (i) { if (i.getTitle() === FORM.school) i.asListItem().setChoiceValues(names); });
 }
 
 // ---------- Codes and hashes ----------
@@ -239,8 +322,41 @@ function setup() {
   });
   var owner = Session.getEffectiveUser().getEmail().toLowerCase();
   if (!findByEmail_(owner)) append_("Users", { user_id: newId_("U"), email: owner, name: "Kin", role: "Super Admin", status: "Active", created_at: new Date() });
+  checkUsers_(owner);
   SpreadsheetApp.flush();
+  if (!schoolNames_().length) { console.log("Add the schools to the Schools sheet, then run setup again to make the registration form."); return; }
+  var formUrl = setupForm_(props, book);
+  setupTrigger_("onRegister", function (t) { return t.forForm(FormApp.openById(props.getProperty("FORM_ID"))).onFormSubmit(); });
+  setupTrigger_("onAdminEdit", function (t) { return t.forSpreadsheet(book).onEdit(); });
+  console.log("Registration form: " + formUrl);
   console.log("Setup is done. Open the admin data here: " + book.getUrl());
+}
+function setupForm_(props, book) {
+  var id = props.getProperty("FORM_ID");
+  if (id) { updateSchoolChoices_(); return FormApp.openById(id).getPublishedUrl(); }
+  var form = FormApp.create(APP_NAME + ": register", true);
+  form.setDescription("Register once. We use your email only for login and contact.")
+    .setCollectEmail(false).setLimitOneResponsePerUser(false).setShowLinkToRespondAgain(false)
+    .setConfirmationMessage("Thank you. We sent you an email. If it does not arrive in a few minutes, check the spam folder. If it is not there, your email address may have a mistake: please register again.");
+  try { form.setRequireLogin(false); } catch (e) { console.log("Please check in the form settings that anyone with the link can respond."); }
+  var isEmail = FormApp.createTextValidation().setHelpText("Enter an email address.").requireTextIsEmail().build();
+  form.addTextItem().setTitle(FORM.email).setRequired(true).setValidation(isEmail);
+  form.addTextItem().setTitle(FORM.again).setRequired(true).setValidation(isEmail);
+  form.addTextItem().setTitle(FORM.name).setRequired(true);
+  form.addListItem().setTitle(FORM.school).setChoiceValues(schoolNames_()).setRequired(true);
+  form.addMultipleChoiceItem().setTitle(FORM.role).setChoiceValues(FORM_ROLES.map(function (r) { return r + (r === ROLES[0] ? "" : NEEDS_CHECK); })).setRequired(true);
+  props.setProperty("FORM_ID", form.getId());
+  // Google keeps the raw answers in the form and in this sheet. Do not edit them.
+  var before = book.getSheets().map(function (s) { return s.getSheetId(); });
+  form.setDestination(FormApp.DestinationType.SPREADSHEET, book.getId());
+  SpreadsheetApp.flush();
+  book_ = SpreadsheetApp.openById(book.getId());
+  book_.getSheets().forEach(function (s) { if (before.indexOf(s.getSheetId()) < 0) s.setName("FormResponses"); });
+  return form.getPublishedUrl();
+}
+function setupTrigger_(name, make) {
+  if (ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === name; })) return;
+  make(ScriptApp.newTrigger(name)).create();
 }
 function column_(name, key) {
   var s = sheet_(name);
