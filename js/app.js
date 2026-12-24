@@ -121,6 +121,7 @@
       if (leave) { leave(); leave = null; } soft = null;
       if (lesson.canGuide && wanted === "present") return showPresent(lesson, d.talk);
       if (lesson.canGuide && wanted === "manage") return showManage(lesson, d.talk);
+      if (lesson.canManage && wanted === "report") return showReport(lesson);
       if (lesson.canManage && lesson.state === "Draft" && !wanted) { location.replace(link(lesson, "manage")); return; }
       if (lesson.canManage && wanted === "edit") return showForm(v, lesson, form);
       if (!lesson.video) throw new Error("This lesson has no video yet.");
@@ -207,7 +208,7 @@
       var to = pick.value; pick.disabled = true; err.textContent = "";
       API.setState(lesson.id, to).then(function (l) { flash = "Status changed."; return API.getDiscussion(l.id).then(function (d) { if (page.isConnected) showManage(l, d); }); }, function (e) { if (e.code === "LOGIN") return problem(e); err.textContent = e.message; pick.value = ""; pick.disabled = false; });
     } });
-    options(pick, [["", "Change", true], ["Auto", "Follow the CPD date"]].concat(STAGES.map(function (s) { return [s, s]; }), [["Done", "Done"], ["Draft", "Draft (hide from participants)"]]), "");
+    options(pick, [["", "Change", true], ["Auto", "Follow the CPD date"]].concat(STAGES.map(function (s) { return [s, s]; }), lesson.state === "Before" ? [] : [["Report", "Report (closes the reflection)"]], [["Done", "Done"], ["Draft", "Draft (hide from participants)"]]), "");
     var groups = h("div", { class: "stackin" });
     function drawGroups(d) {
       talk = d;
@@ -231,7 +232,7 @@
           h("p", null, when(lesson) + " · YouTube link: " + (lesson.video ? "OK" : "not set") + " · Lesson plan: " + (lesson.files.length ? lesson.files.length + (lesson.files.length > 1 ? " files" : " file") : "none")),
           h("div", { class: "row" }, h("a", { class: "go", href: link(lesson, "edit") }, draft ? "Edit and publish" : "Edit lesson info"))) : null, asked.el, people ? people.el : null),
         h("div", null, h("section", { class: "box" }, h("h2", null, "Group answers (Discussion)"), h("p", { class: "small" }, "All groups. New answers appear by themselves."), groups, h("div", { class: "row" }, present)),
-          me.canCreate ? h("section", { class: "box" }, h("h2", null, "Reflections"), reflectionList(lesson)) : null, lesson.canManage && !draft ? exportBox(lesson) : null)));
+          me.canCreate ? h("section", { class: "box" }, h("h2", null, "Reflections"), reflectionList(lesson)) : null, lesson.canManage && !draft ? reportBox(lesson) : null, lesson.canManage && !draft ? exportBox(lesson) : null)));
     fill(root, lessonHead(lesson, "", h("div", { class: "prog" }, lesson.school)), page);
   }
   // Who has commented, joined and reflected. Looks again every 30 seconds while the page is on the screen.
@@ -266,6 +267,171 @@
     }
     var timer = setInterval(function () { if (!document.hidden) load(); }, 30000); load();
     return { el: h("section", { class: "box" }, h("div", { class: "listtop" }, h("h2", null, "Participants"), again), sum, pick, err, table), stop: function () { gone = true; clearInterval(timer); } };
+  }
+
+  // ---------- Report: check the data, copy the text for an AI, paste its answer, review and export ----------
+  function reportBox(lesson) {
+    var err = h("p", { class: "msg", role: "alert" }), ask = h("div", { class: "stackin", hidden: true }), started = lesson.state === "Report" || lesson.state === "Done", early = lesson.state === "Before";
+    var go = h("button", { type: "button", class: "primary", disabled: early, onclick: function () { if (started) { location.hash = link(lesson, "report"); return; } ask.hidden = false; go.hidden = true; } }, started ? "Open report" : "Create report");
+    var yes = h("button", { type: "button", class: "primary", onclick: function () {
+      yes.disabled = true; yes.textContent = "Starting..."; err.textContent = "";
+      API.setState(lesson.id, "Report").then(function (l) { if (err.isConnected) location.hash = link(l, "report"); }, function (x) { if (x.code === "LOGIN") return problem(x); yes.disabled = false; yes.textContent = "Yes, start"; err.textContent = x.message; });
+    } }, "Yes, start");
+    fill(ask, h("p", null, "This closes the discussion and the reflection. Participants cannot write any more. You can open them again with \"Status\"."), h("div", { class: "row" }, yes, h("button", { type: "button", class: "go", onclick: function () { ask.hidden = true; go.hidden = false; } }, "Cancel")));
+    return h("section", { class: "box" }, h("h2", null, "Report"), h("p", { class: "small" }, early ? "You can create the report after the CPD." : "The system counts. An AI that you choose helps to write the text."), h("div", { class: "row" }, go), ask, err);
+  }
+  function saveFile(bytes, type, name) {
+    var url = URL.createObjectURL(new Blob([bytes], { type: type })), a = h("a", { href: url, download: name });
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+  function fileName(lesson) { return lesson.theme.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "lesson"; }
+  function showReport(lesson) {
+    var R = window.CLP_REPORT, key = lesson.id + "/report", d = null, gone = false, step = 1, busy = false, changed = false;
+    document.title = "Report - " + lesson.theme + " - " + APP;
+    leave = function () { gone = true; };
+    var v = kept(key) || { extra: "", answer: "", content: null, scope: "" }, page = h("main", { class: "report" }, h("p", { role: "status" }, "Loading..."));
+    fill(root, h("header", { class: "top reporttop" }, h("div", { class: "l" }, h("a", { href: link(lesson, "manage") }, "← Lesson"), h("strong", null, "Create report")), h("div", { class: "prog" }, lesson.theme + " · " + lesson.subject + " " + lesson.grade + (lesson.cpdDate ? " · CPD " + day(lesson.cpdDate) : ""))), page);
+    function keep() { kept(key, v); }
+    function load(scope, done) {
+      return API.getReport(lesson.id, scope).then(function (x) { if (gone) return; d = x; done(); }, function (x) {
+        if (gone) return; if (x.code === "LOGIN") return problem(x);
+        if (!d) fill(page, h("p", { class: "msg", role: "alert" }, x.message), h("p", null, h("a", { class: "go", href: link(lesson, "manage") }, "Back to Manage"))); else throw x;
+      });
+    }
+    load(v.scope || undefined, function () {
+      if (v.content && d.saved && v.rev !== d.saved.rev) changed = true; // saved again somewhere else since this text was typed
+      if (!v.content && d.saved) { v.content = d.saved.content; v.rev = d.saved.rev; }
+      if (v.rev === undefined) v.rev = d.saved ? d.saved.rev : 0;
+      v.scope = d.scope; go(v.content ? 4 : 1);
+    });
+    function go(n) {
+      step = n; var names = ["Check data", "Copy prompt", "Paste AI answer", "Review and export"];
+      var steps = h("nav", { class: "steps", "aria-label": "Report steps" }, names.map(function (x, i) {
+        return h("button", { type: "button", class: i + 1 === n ? "on" : i + 1 < n ? "past" : "", "aria-current": i + 1 === n ? "step" : null, disabled: i === 3 && !v.content, onclick: function () { go(i + 1); } }, (i + 1) + " " + x);
+      }));
+      fill(page, steps, [check, copy, paste, review][n - 1]()); window.scrollTo(0, 0);
+    }
+    function next(n, text) { return h("button", { type: "button", class: "primary", onclick: function () { go(n); } }, text); }
+    function back(n) { return h("button", { type: "button", class: "go", onclick: function () { go(n); } }, "← Back"); }
+    function counts() {
+      return h("table", null, h("thead", null, h("tr", null, ["Criterion", "Good", "Improvement"].map(function (x) { return h("th", { scope: "col" }, x); }))),
+        h("tbody", null, d.criteria.map(function (c) { return h("tr", null, h("th", { scope: "row" }, c.no + " " + c.name), h("td", null, c.good), h("td", null, c.improvement)); })));
+    }
+
+    function check() {
+      var n = d.counts, err = h("p", { class: "msg", role: "alert" }), more = n.reflected > n.fromSchool, first = d.data.comments[0];
+      function choice(scope, text, small) {
+        var r = h("input", { type: "radio", name: "scope", checked: d.scope === scope, onchange: function () {
+          var all = page.querySelectorAll("input[name=scope],.primary"); all.forEach(function (x) { x.disabled = true; }); err.textContent = "";
+          load(scope, function () { v.scope = d.scope; keep(); if (step === 1) go(1); }).catch(function (x) { all.forEach(function (y) { y.disabled = false; }); page.querySelectorAll("input[name=scope]").forEach(function (y) { y.checked = false; }); r.checked = false; err.textContent = x.message; });
+        } });
+        return h("label", { class: "choice" }, r, h("span", null, text, h("span", { class: "n" }, " " + small)));
+      }
+      var extra = h("textarea", { class: "promptbox", rows: 4, value: v.extra, "aria-label": "Data from another source", oninput: function () { v.extra = extra.value; keep(); } });
+      var other = h("div", { class: "stackin", hidden: !v.extra }, h("p", { class: "small" }, "This text goes to the AI together with the CPD data. Names in it are NOT replaced, so take them out first."), extra);
+      return [h("div", null, h("h1", null, "Check the data"), h("p", { class: "small" }, "The system has collected the CPD data. Nothing leaves the system until you copy it yourself.")),
+        h("div", { class: "tiles" }, h("div", null, h("b", null, n.participants), "Participants"), h("div", null, h("b", null, n.commented), "Commented (" + n.comments + (n.comments === 1 ? " comment)" : " comments)")), h("div", null, h("b", null, n.joined), "Joined the discussion"), h("div", null, h("b", null, n.reflected), "Wrote a reflection")),
+        h("div", { class: "columns" }, h("div", null, h("section", { class: "box" }, h("h2", null, "Comments by criterion"), counts())),
+          h("div", null, h("section", { class: "box" }, h("h2", null, "Also included"), h("p", null, "✓ Group answers (" + n.groups + (n.groups === 1 ? " group)" : " groups)")), h("p", null, "✓ Reflections (" + n.used + (more ? " of " + n.reflected : "") + ")"), h("p", null, d.rating ? "✓ Rating average (" + d.rating.average + ") and focus criteria" : "✓ Focus criteria. The rating average is shown from 3 reflections.")),
+            h("section", { class: "box" }, h("h2", null, "Whose reflections to use"), h("div", { role: "radiogroup", "aria-label": "Whose reflections to use" }, choice("school", (d.school || "The lesson's school") + " only", "(" + n.fromSchool + ")"), choice("all", "All schools in this CPD", "(" + n.reflected + ")")),
+              h("p", { class: "small" }, "Choose \"All schools\" for a joint CPD. The texts have no names. The numbers of people always count everybody."), err),
+            h("section", { class: "box" }, h("h2", null, "Names"), h("p", { class: "okmsg" }, "✓ Names are replaced with Teacher A, B, C..."), first ? h("p", { class: "small" }, "Example: \"" + first.text.slice(0, 80) + "\" (" + first.by + ")") : null))),
+        h("div", { class: "row" }, next(2, "Next: create prompt"), h("button", { type: "button", class: "text", onclick: function () { other.hidden = !other.hidden; } }, "or add data from another source")), other];
+    }
+    function copier(text, label, primary) { // the button says what happened; without the clipboard the text is selected
+      var b = h("button", { type: "button", class: primary ? "primary" : "go", onclick: function () {
+        function done(ok) { b.textContent = ok ? "✓ Copied" : "Select the text and copy it"; setTimeout(function () { b.textContent = label; }, 2500); }
+        try { navigator.clipboard.writeText(text()).then(function () { done(true); }, function () { done(false); }); } catch (e) { done(false); }
+      } }, label); return b;
+    }
+    function copy() {
+      var text = R.prompt(d.prompt, d.data, v.extra), n = R.words(text), parts = h("div", { class: "stackin" }), long = n > 6000;
+      var area = h("textarea", { class: "promptbox", rows: 14, readonly: true, value: text, "aria-label": "Report prompt" });
+      var cut = h("button", { type: "button", class: "go", onclick: function () {
+        fill(parts, h("p", { class: "small" }, "Send the parts one by one, in the same AI chat. Wait for the AI to reply \"OK\" each time."), R.split(text, 3).map(function (p, i, a) {
+          return h("div", { class: "row" }, copier(function () { return p; }, "Copy part " + (i + 1) + " of " + a.length), h("span", { class: "small" }, "About " + R.words(p).toLocaleString("en") + " words"));
+        }));
+      } }, "Split into 3 parts");
+      return [h("div", null, h("h1", null, "Copy the prompt"), h("p", { class: "small" }, "Paste it into the AI you usually use (free or paid). Then copy the answer it gives.")),
+        h("section", { class: "box" }, h("div", { class: "listtop" }, h("h2", null, "Report prompt"), h("span", { class: "small" }, "About " + n.toLocaleString("en") + " words · " + (long ? "long: use \"Split\" if needed" : "fits most AI tools"))), area,
+          h("p", { class: "look" }, "Please look through the text first. Nicknames and wrong spellings of names may still be there. If you see one, delete it after you paste the text into the AI."),
+          h("div", { class: "row" }, copier(function () { return text; }, "Copy prompt", true), cut, h("span", { class: "small" }, "Use \"Split\" if your AI tool says the text is too long.")), parts),
+        h("div", { class: "row" }, back(1), next(3, "Next: paste the AI answer"))];
+    }
+    function paste() {
+      var result = h("div", { class: "stackin", role: "status" });
+      var area = h("textarea", { class: "promptbox", rows: 12, value: v.answer, "aria-label": "The AI's answer", oninput: function () { v.answer = area.value; keep(); look(); } });
+      function look() {
+        if (!area.value.trim()) return fill(result);
+        var x = R.read(area.value);
+        if (x.problem) return fill(result, h("p", { class: "warn" }, "Problem: " + x.problem), h("div", { class: "row" }, copier(function () { return R.repair(x.problem); }, "Copy repair prompt", true), h("span", { class: "small" }, "Paste it into the same AI chat, then paste the new answer here.")));
+        fill(result, h("p", { class: "okmsg" }, "✓ Looks good. All 4 parts were found."), v.content ? h("p", { class: "small" }, "This replaces the text you have in step 4.") : null,
+          h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: function () { v.content = x.content; v.answer = ""; keep(); go(4); } }, "Next: review and edit")));
+      }
+      look();
+      return [h("div", null, h("h1", null, "Paste the AI's answer"), h("p", { class: "small" }, "Copy the whole answer from the AI and paste it here. The system checks it.")), h("section", { class: "box" }, area, result), h("div", { class: "row" }, back(2))];
+    }
+    // Everything in the report, once for the screen and once for Word.
+    function people() { var n = d.counts; return n.participants + (n.participants === 1 ? " participant" : " participants") + " · " + n.commented + " commented · " + n.joined + " joined · " + n.reflected + " reflected"; }
+    function under() { return [lesson.school, lesson.subject + " " + lesson.grade, lesson.teacher ? "Teacher: " + lesson.teacher : "", lesson.cpdDate ? "CPD " + day(lesson.cpdDate) + " " + lesson.cpdDate.getFullYear() : ""].filter(Boolean).join(" · "); }
+    function numbers() {
+      var f = d.criteria.filter(function (c) { return c.focus; }).sort(function (a, b) { return b.focus - a.focus; }).map(function (c) { return c.no + " " + c.name + " (" + c.focus + ")"; });
+      return [d.rating ? d.rating.question + " Average: " + d.rating.average + " / 5" : "", f.length ? "Teachers want to work on: " + f.join(", ") : ""].filter(Boolean);
+    }
+    function reflectionTitle() { return "Reflection summary" + (d.scope === "school" && d.counts.reflected > d.counts.fromSchool ? " (" + (d.school || "one school") + " only)" : ""); }
+    function word() {
+      var c = v.content, b = [["title", "CPD report: " + lesson.theme], ["small", under()], ["h", "Participation"], ["p", people()], ["h", "Comments by criterion"],
+        ["table", [["Criterion", "Good", "Improvement"]].concat(d.criteria.map(function (x) { return [x.no + " " + x.name, x.good, x.improvement]; })), [5300, 1900, 2100]]];
+      c.criteria.forEach(function (x) { if (!x.strengths && !x.improvements) return; b.push(["h", "Themes: criterion " + short(x.no)]); if (x.strengths) b.push(["p", x.strengths, "Strengths:"]); if (x.improvements) b.push(["p", x.improvements, "To improve:"]); });
+      b.push(["h", "Discussion summary"], ["p", c.discussion || "No data."], ["h", reflectionTitle()], ["p", c.reflection || "No data."]); numbers().forEach(function (t) { b.push(["p", t]); });
+      if (c.recommendations.length) { b.push(["h", "Recommendations"]); c.recommendations.forEach(function (t, i) { b.push(["p", t, i + 1 + "."]); }); }
+      return R.docx(b);
+    }
+    function review() {
+      var c = v.content, msg = h("p", { class: "small", role: "status" }), err = h("p", { class: "msg", role: "alert" }), end = h("div", { class: "stackin" });
+      function edited() { keep(); msg.textContent = "Not saved yet."; }
+      // fields: [label, get, set]
+      function draft(title, fields) {
+        var box = h("div", { class: "draftbox" });
+        function showText() {
+          fill(box, fields.map(function (f) { return f[1]() || fields.length === 1 ? h("p", { class: "tx" }, f[0] ? h("b", null, f[0] + " ") : null, f[1]() || "No text.") : null; }),
+            h("div", null, h("button", { type: "button", class: "text", "aria-label": "Edit: " + title, onclick: write }, "✎ Edit")));
+        }
+        function write() {
+          fill(box, fields.map(function (f) { var t = h("textarea", { rows: Math.min(10, Math.ceil((f[1]().length || 1) / 60) + 1), maxlength: f[3] || 3000, value: f[1](), "aria-label": f[0] || title, oninput: function () { f[2](t.value); edited(); } }); return h("div", { class: "field" }, f[0] ? h("b", null, f[0]) : null, t); }),
+            h("div", { class: "row" }, h("button", { type: "button", class: "go", onclick: showText }, "Close"))); box.querySelector("textarea").focus();
+        }
+        showText(); return [title ? h("h3", null, title, h("span", { class: "from ai" }, "AI draft")) : null, box];
+      }
+      function save() {
+        if (busy) return Promise.reject(new Error("Saving...")); busy = true; err.textContent = ""; msg.textContent = "Saving..."; var text = JSON.stringify(c);
+        return API.saveReport(lesson.id, v.rev, d.scope, c).then(function (x) {
+          busy = false; v.rev = x.rev; d.saved = { rev: x.rev, at: x.at, by: me.name || "you", content: x.content }; if (JSON.stringify(c) === text) { kept(key, null); msg.textContent = "✓ Saved " + hour(x.at); } else { keep(); msg.textContent = "Not saved yet."; }
+        }, function (x) { busy = false; msg.textContent = ""; if (x.code === "LOGIN") { problem(x); throw x; } err.textContent = x.message; throw x; });
+      }
+      function finish() {
+        if (lesson.state !== "Report") return;
+        var b = h("button", { type: "button", class: "go", onclick: function () { b.disabled = true; API.setState(lesson.id, "Done").then(function (l) { lesson = l; fill(end, h("p", { class: "okmsg" }, "✓ The lesson is done.")); }, function (x) { if (x.code === "LOGIN") return problem(x); b.disabled = false; err.textContent = x.message; }); } }, "Mark the lesson as done");
+        fill(end, h("p", { class: "small" }, "Is the report finished?"), b);
+      }
+      var out = h("button", { type: "button", class: "primary", onclick: function () {
+        out.disabled = true; var name = fileName(lesson) + "-report.docx";
+        saveFile(word(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", name);
+        save().then(function () { msg.textContent = "✓ Saved, and exported as " + name; finish(); }, function () { msg.textContent = "Exported as " + name + ", but not saved in the system."; }).then(function () { out.disabled = false; });
+      } }, "Export to Word");
+      if (d.saved && !kept(key)) msg.textContent = "Saved " + day(new Date(d.saved.at)) + " by " + d.saved.by; else if (kept(key)) msg.textContent = "Not saved yet.";
+      if (d.saved && lesson.state === "Report") finish();
+      var sys = function () { return h("span", { class: "from" }, "from system"); };
+      return h("div", { class: "paper" }, h("section", { class: "box" }, h("h1", null, "CPD report: " + lesson.theme), h("p", { class: "small" }, under()),
+        h("h3", null, "Participation", sys()), h("p", null, people()), h("h3", null, "Comments by criterion", sys()), counts(),
+        c.criteria.map(function (x) { return draft("Themes: criterion " + short(x.no), [["Strengths:", function () { return x.strengths; }, function (t) { x.strengths = t; }, 1500], ["To improve:", function () { return x.improvements; }, function (t) { x.improvements = t; }, 1500]]); }),
+        draft("Discussion summary", [["", function () { return c.discussion; }, function (t) { c.discussion = t; }]]), draft(reflectionTitle(), [["", function () { return c.reflection; }, function (t) { c.reflection = t; }]]),
+        numbers().length ? [h("h3", null, "Reflection numbers", sys()), numbers().map(function (t) { return h("p", null, t); })] : null,
+        draft("Recommendations", [["", function () { return c.recommendations.join("\n"); }, function (t) { c.recommendations = t.split("\n").map(function (x) { return x.trim(); }).filter(Boolean); }]])),
+        h("div", { class: "side stackin" }, h("section", { class: "box" }, h("h2", null, "Review"), h("p", null, "Numbers come from the system and cannot be edited here. AI text can be edited. Check that the text matches what happened.")),
+          h("section", { class: "box" }, changed ? h("p", { class: "look" }, "Someone saved a newer report. ", h("button", { type: "button", class: "text", onclick: function () { v.content = d.saved.content; v.rev = d.saved.rev; changed = false; kept(key, null); go(4); } }, "Show the newer one")) : null, out,
+            h("button", { type: "button", class: "go", onclick: function () { save().then(finish, function () {}); } }, "Save draft"), back(3), msg, err, end)));
+    }
   }
 
   // ---------- Data files (CSV) ----------
@@ -857,7 +1023,7 @@
     var data = page.reflect, talk = page.talk, wide = window.innerWidth > 860, key = lesson.id + "/reflection", busyNow = false;
     var mine = fold("My comments", false), group = fold("Group answer", wide), asked = fold("Guiding Questions", false);
     var reference = h("section", { class: "refs" }, h("h2", null, "For reference"), mine, group, asked, reflectionList(lesson));
-    var body = h("form", { class: "reflection", novalidate: true, onsubmit: function (e) { e.preventDefault(); send(); } }), form = h("section", { class: "answerside" }, h("h2", null, "Reflection"), h("p", { class: "small" }, "Only you, your School Admin and the project team can read this."), body);
+    var body = h("form", { class: "reflection", novalidate: true, onsubmit: function (e) { e.preventDefault(); send(); } }), form = h("section", { class: "answerside" }, h("h2", null, "Reflection"), h("p", { class: "small" }, "Only you, your School Admin and the project team can read this. The CPD report may use it without your name."), body);
     function first() { var m = data.mine; return m ? { learned: m.learned, willTry: m.willTry, workOn: m.workOn.slice(), rating: m.rating, other: m.other } : { learned: "", willTry: "", workOn: [], rating: 0, other: "" }; }
     var v = kept(key) || first(), msg = h("p", { class: "msg", role: "alert" }), said = h("p", { class: "okmsg", role: "status" }), go = h("button", { type: "submit", class: "primary" });
 

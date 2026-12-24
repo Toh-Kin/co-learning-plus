@@ -168,6 +168,8 @@ window.CLP_API = (function () {
     },
     listParticipants: function (lessonId) { return call("listParticipants", { id: lessonId }); },
     markJoined: function (lessonId, userId, joined) { return call("markJoined", { id: lessonId, userId: userId, joined: joined }); },
+    getReport: function (lessonId, scope) { return call("getReport", { id: lessonId, scope: scope }); }, // never kept on the device
+    saveReport: function (lessonId, rev, scope, content) { return call("saveReport", { id: lessonId, rev: rev, scope: scope, content: content }); },
     exportData: function (lessonId, kind) { return call("exportData", { id: lessonId, kind: kind }); }, // { head, rows }
     listReflections: function (lessonId) { return call("listReflections", { id: lessonId }); }, // never kept on the device
     saveQuestions: function (lessonId, questions, known) { return call("saveQuestions", { id: lessonId, questions: questions, known: known }).then(function (d) { return talked(lessonId, d); }); },

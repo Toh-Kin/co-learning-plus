@@ -32,7 +32,8 @@ var BOX_SHEETS = {
   GuidingQuestions: ["lesson_id", "gq_id", "no", "text", "created_by", "created_at", "updated_by", "updated_at", "deleted"],
   GQResponses: ["lesson_id", "gq_id", "group_no", "text", "rev", "answerer", "created_at", "updated_at"], // one row for each group and question
   Attendance: ["lesson_id", "user", "group_no", "joined_at", "created_at", "marked_by"], // marked_by: who marked the person as joined, when it was not the person
-  Reflections: ["lesson_id", "user", "learned", "will_try", "work_on", "rating", "rating_question", "other", "criteria_set", "criteria_version", "created_at", "updated_at"]
+  Reflections: ["lesson_id", "user", "learned", "will_try", "work_on", "rating", "rating_question", "other", "criteria_set", "criteria_version", "created_at", "updated_at"],
+  Reports: ["lesson_id", "rev", "scope", "content", "created_by", "created_at", "updated_by", "updated_at"] // one row for each lesson
 };
 var FIRST_SETTINGS = [
   ["app_url", "https://toh-kin.github.io/co-learning-plus/", "Address of the app, used in emails"],
@@ -40,7 +41,8 @@ var FIRST_SETTINGS = [
   ["grades", "P1, P2, P3, P4, P5, P6, Year 1, Year 2, Year 3", "Choices for a new lesson, with commas between them"],
   ["rating_question", "I can use what I learned in my own lessons.", "Reflection: the sentence that people rate from 1 to 5"],
   ["rating_low", "Not at all", "Reflection: what 1 means"],
-  ["rating_high", "Very much", "Reflection: what 5 means"]
+  ["rating_high", "Very much", "Reflection: what 5 means"],
+  ["report_prompt", "You are helping a school write a short report on a teacher CPD session. Use ONLY the data below. Do not invent facts. Write in simple English.", "Report: the first sentences of the text for the AI"]
 ];
 var MAX_FILES = 6, MAX_FILE_MB = 5, MAX_QUESTIONS = 5, GROUPS = 10;
 
@@ -71,6 +73,8 @@ var ACTIONS = {
   listParticipants: { role: "Ambassador", run: function (p, user) { return participants_(findGuided_(user, p.id)); } },
   markJoined: { role: "Ambassador", run: markJoined_ },
   exportData: { role: "School Admin", run: exportData_ },
+  getReport: { role: "School Admin", run: getReport_ },
+  saveReport: { role: "School Admin", run: saveReport_ },
   saveReflection: { role: "Participant", run: saveReflection_ },
   listReflections: { role: "School Admin", run: listReflections_ },
   lessonForm: { role: "School Admin", run: lessonForm_ },
@@ -363,8 +367,9 @@ function saveLesson_(p, user) {
 function setState_(p, user) {
   return locked_(function () {
     var l = findLesson_(user, p.id, true);
-    if (["Auto", "Draft", "Before", "Discussion", "Reflection", "Done"].indexOf(p.state) < 0) fail_("BAD_INPUT", "Choose a status.");
+    if (["Auto", "Draft", "Before", "Discussion", "Reflection", "Report", "Done"].indexOf(p.state) < 0) fail_("BAD_INPUT", "Choose a status.");
     if (stateNow_(l) === "Draft") fail_("BAD_INPUT", "Publish the lesson first.");
+    if (p.state === "Report" && stateNow_(l) === "Before") fail_("BAD_INPUT", "You can create the report after the CPD.");
     update_(l.box + "/Lessons", l, { state: p.state, state_on: p.state === "Auto" ? "" : plain_(today_()), updated_by: user.user_id, updated_at: new Date() });
     talked_(l, user); // open discussion pages notice the change
     return lessonView_(findLesson_(user, p.id, true), user, true);
@@ -736,6 +741,111 @@ function exportData_(p, user) {
     });
   } else fail_("BAD_INPUT", "Choose a file.");
   return { head: head, rows: rows };
+}
+
+// ---------- Report. The system counts; an AI chosen by the person writes the text from data without names. ----------
+function reportLesson_(p, user) {
+  var l = findLesson_(user, p.id, true), s = stateNow_(l);
+  if (s !== "Report" && s !== "Done") fail_("CLOSED", "Start the report from the Manage page.");
+  return l;
+}
+function savedReport_(l) { return rows_(l.box + "/Reports").filter(function (r) { return r.lesson_id === l.lesson_id; })[0]; }
+// Names that are also common words are replaced only when they start with a capital letter.
+var WORD_NAMES = ["hope", "peace", "grace", "joy", "love", "faith", "innocent", "patience", "happy", "happiness", "blessing", "wise", "bright", "prince", "king", "divine", "gift", "will", "mark", "honest", "clever", "fair", "rose", "queen", "may", "bless", "smart", "justice", "emerald", "pacific", "modest"];
+// Gives label(userId) = "Teacher A" and clean(text), which takes names, emails and phone numbers out of a text.
+function masker_(l, active) {
+  var schools = {}, byId = {}, letters = {}, rules = [], parts = {}, typed = String(l.teacher_name || "");
+  rows_("Schools").forEach(function (s) { if (s.school_id !== "" && String(s.box_id) === l.box) schools[s.school_id] = true; });
+  rows_("Users").forEach(function (u) { if (u.user_id !== "" && (schools[u.school_id] || active[u.user_id])) byId[u.user_id] = String(u.name); });
+  if (typed) { byId["typed"] = typed; active["typed"] = true; }
+  Object.keys(byId).filter(function (id) { return active[id]; }).sort().forEach(function (id, i) { letters[id] = "Teacher " + (i > 25 ? String.fromCharCode(64 + Math.floor(i / 26)) : "") + String.fromCharCode(65 + i % 26); });
+  function rule(words, flags, to) {
+    var body = words.map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }).join("[\\s.\\-]+");
+    rules.push([new RegExp("(?<![\\p{L}\\p{N}])" + body + "(?![\\p{L}\\p{N}])", flags + "u"), to]);
+  }
+  Object.keys(byId).sort(function (a, b) { return byId[b].length - byId[a].length; }).forEach(function (id) {
+    var words = byId[id].split(/[\s.\-]+/).filter(Boolean), to = letters[id] || "a teacher";
+    if (words.length > 1) rule(words, "gi", to);
+    words.forEach(function (w) { var k = w.toLowerCase(); if (w.length > 2) parts[k] = parts[k] && parts[k] !== to ? "a teacher" : to; });
+  });
+  Object.keys(parts).forEach(function (k) {
+    if (WORD_NAMES.indexOf(k) < 0) return rule([k], "gi", parts[k]);
+    rule([k.charAt(0).toUpperCase() + k.slice(1)], "g", parts[k]); rule([k.toUpperCase()], "g", parts[k]);
+  });
+  return {
+    label: function (id) { return letters[id] || "a teacher"; }, typed: typed ? "typed" : "",
+    clean: function (text) {
+      var t = String(text).replace(/[^\s@<>()]+@[^\s@<>()]+/g, "[email]").replace(/\+?\d[\d\s\-]{7,}\d/g, "[number]");
+      rules.forEach(function (r) { t = t.replace(r[0], r[1]); });
+      return t.replace(/(Teacher [A-Z]{1,2})(?:[\s.\-]+\1)+(?![A-Za-z])/g, "$1");
+    }
+  };
+}
+// scope "school": the texts of reflections from the lesson's school only. "all": from every school of the CPD.
+// The person who makes the report chooses. The numbers of people always count everybody.
+function getReport_(p, user) {
+  var l = reportLesson_(p, user), box = l.box + "/", saved = savedReport_(l), people = {}, names = {}, active = {}, seen = {}, criteria = {};
+  var scope = p.scope === "all" || p.scope === "school" ? p.scope : saved ? String(saved.scope) : atLeast_(user, "Admin") ? "all" : "school";
+  rows_("Users").forEach(function (u) { people[u.user_id] = u; names[u.user_id] = String(u.name); });
+  rows_("Criteria").filter(isActive_).forEach(function (c) { criteria[c.no] = { no: Number(c.no), name: String(c.short_name), good: 0, improvement: 0, focus: 0 }; });
+  function here(sheet) { return rows_(box + sheet).filter(function (r) { return r.lesson_id === l.lesson_id; }); }
+  function set(rows, key) { var s = {}; rows.forEach(function (r) { s[r[key]] = active[r[key]] = true; }); return Object.keys(s).length; }
+  var all = here("Comments").filter(function (c) { return !isOff_(c.deleted); }), replies = here("Replies").filter(function (r) { return !isOff_(r.deleted); });
+  var reflections = here("Reflections").filter(function (r) { var first = !seen[r.user]; seen[r.user] = true; return first; });
+  var used = reflections.filter(function (r) { return scope === "all" || (people[r.user] && String(people[r.user].school_id) === String(l.school_id)); });
+  var commented = set(all, "author"), joined = set(here("Attendance").filter(function (r) { return r.joined_at !== ""; }), "user"), reflected = set(reflections, "user");
+  var participants = Object.keys(active).length; // did at least one of the three
+  var questions = questions_(l), answers = answers_(l).filter(function (a) { return questions.some(function (q) { return q.gq_id === a.gq_id; }); });
+  set(replies, "author"); set(answers, "answerer"); if (l.teacher_id !== "") active[l.teacher_id] = true;
+  var mask = masker_(l, active), clean = mask.clean;
+  all.forEach(function (c) { var k = criteria[c.criterion_no]; if (k) k[c.polarity === "Good" ? "good" : "improvement"]++; });
+  used.forEach(function (r) { String(r.work_on).split(",").forEach(function (n) { if (criteria[n]) criteria[n].focus++; }); });
+  var groups = {}; answers.forEach(function (a) { groups[a.group_no] = true; });
+  var school = rows_("Schools").filter(function (s) { return String(s.school_id) === String(l.school_id); })[0];
+  return {
+    scope: scope, school: school ? String(school.name) : "", prompt: setting_("report_prompt"),
+    counts: { participants: participants, commented: commented, comments: all.length, joined: joined, reflected: reflected, groups: Object.keys(groups).length, used: used.length, fromSchool: reflections.filter(function (r) { return people[r.user] && String(people[r.user].school_id) === String(l.school_id); }).length },
+    criteria: Object.keys(criteria).map(function (k) { return criteria[k]; }),
+    // An average of one or two people would show what a person chose.
+    rating: used.length > 2 ? { question: setting_("rating_question"), average: Math.round(used.reduce(function (n, r) { return n + Number(r.rating); }, 0) / used.length * 10) / 10 } : null,
+    data: {
+      lesson: { theme: clean(l.theme), subject: String(l.subject), grade: String(l.grade_class), focus: clean(l.focus_point), aim: clean(l.aim), lesson_teacher: mask.label(l.teacher_id !== "" ? l.teacher_id : mask.typed) },
+      criteria: Object.keys(criteria).map(function (k) { return { criterion: criteria[k].no, name: criteria[k].name }; }),
+      comments: all.sort(function (a, b) { return a.video_time - b.video_time; }).map(function (c) {
+        var s = Number(c.video_time) || 0, r = s % 60, v = { criterion: Number(c.criterion_no), type: c.polarity === "Good" ? "Good" : "Improvement", time: Math.floor(s / 60) + ":" + (r < 10 ? "0" : "") + r, text: clean(c.text), by: mask.label(c.author) };
+        var back = replies.filter(function (x) { return x.parent_comment_id === c.comment_id; }).map(function (x) { return { text: clean(x.text), by: mask.label(x.author) }; });
+        if (back.length) v.replies = back;
+        return v;
+      }),
+      group_answers: questions.reduce(function (out, q) {
+        return out.concat(answers.filter(function (a) { return a.gq_id === q.gq_id; }).sort(function (a, b) { return a.group_no - b.group_no; })
+          .map(function (a) { return { question: clean(q.text), group: Number(a.group_no), answer: clean(a.text) }; }));
+      }, []),
+      // No "by" and a mixed order: comments show names in the app, so the same letter here would tell who wrote a reflection.
+      reflections: used.map(function (r) {
+        return { learned: clean(r.learned), will_try: clean(r.will_try), wants_to_work_on: String(r.work_on).split(",").filter(Boolean).map(Number), other: clean(r.other) };
+      }).sort(function (a, b) { return hash_(JSON.stringify(a)) < hash_(JSON.stringify(b)) ? -1 : 1; })
+    },
+    saved: saved ? { rev: Number(saved.rev), scope: String(saved.scope), content: JSON.parse(String(saved.content)), by: names[saved.updated_by] || "Unknown", at: new Date(saved.updated_at).getTime() } : null
+  };
+}
+function saveReport_(p, user) {
+  var c = p.content || {}, now = new Date();
+  function list(v) { return Array.isArray(v) ? v : []; }
+  var clean = {
+    criteria: list(c.criteria).slice(0, 20).map(function (x) { x = x || {}; return { no: Number(x.no) || 0, strengths: longText_(x.strengths, 1500), improvements: longText_(x.improvements, 1500) }; })
+      .filter(function (x) { return (x.strengths || x.improvements) && rows_("Criteria").some(function (k) { return isActive_(k) && Number(k.no) === x.no; }); }),
+    discussion: longText_(c.discussion, 3000), reflection: longText_(c.reflection, 3000),
+    recommendations: list(c.recommendations).slice(0, 10).map(function (x) { return longText_(x, 600); }).filter(Boolean)
+  };
+  if (JSON.stringify(clean).length > 45000) fail_("BAD_INPUT", "The report is too long. Please shorten it.");
+  return locked_(function () {
+    var l = reportLesson_(p, user), sheet = l.box + "/Reports", old = savedReport_(l), rev = old ? Number(old.rev) : 0;
+    if (Number(p.rev) !== rev) fail_("CONFLICT", "Another person changed this report. Copy your text, then reload the page.");
+    var v = { rev: rev + 1, scope: p.scope === "all" ? "all" : "school", content: plain_(JSON.stringify(clean)), updated_by: user.user_id, updated_at: now };
+    if (old) update_(sheet, old, v); else { v.lesson_id = l.lesson_id; v.created_by = user.user_id; v.created_at = now; append_(sheet, v); }
+    return { rev: rev + 1, content: clean, at: now.getTime() };
+  });
 }
 
 // ---------- Registration (Google Form). The form does not prove who owns an email: the login code does. ----------
