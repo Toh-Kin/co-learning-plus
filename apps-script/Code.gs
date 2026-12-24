@@ -31,12 +31,16 @@ var BOX_SHEETS = {
   Reactions: ["lesson_id", "comment_id", "user", "created_at", "removed"],
   GuidingQuestions: ["lesson_id", "gq_id", "no", "text", "created_by", "created_at", "updated_by", "updated_at", "deleted"],
   GQResponses: ["lesson_id", "gq_id", "group_no", "text", "rev", "answerer", "created_at", "updated_at"], // one row for each group and question
-  Attendance: ["lesson_id", "user", "group_no", "joined_at", "created_at"]
+  Attendance: ["lesson_id", "user", "group_no", "joined_at", "created_at"],
+  Reflections: ["lesson_id", "user", "learned", "will_try", "work_on", "rating", "rating_question", "other", "criteria_set", "criteria_version", "created_at", "updated_at"]
 };
 var FIRST_SETTINGS = [
   ["app_url", "https://toh-kin.github.io/co-learning-plus/", "Address of the app, used in emails"],
   ["subjects", "Maths, English, Kinyarwanda, SET, Social Studies", "Choices for a new lesson, with commas between them"],
-  ["grades", "P1, P2, P3, P4, P5, P6, Year 1, Year 2, Year 3", "Choices for a new lesson, with commas between them"]
+  ["grades", "P1, P2, P3, P4, P5, P6, Year 1, Year 2, Year 3", "Choices for a new lesson, with commas between them"],
+  ["rating_question", "I can use what I learned in my own lessons.", "Reflection: the sentence that people rate from 1 to 5"],
+  ["rating_low", "Not at all", "Reflection: what 1 means"],
+  ["rating_high", "Very much", "Reflection: what 5 means"]
 ];
 var MAX_FILES = 6, MAX_FILE_MB = 5, MAX_QUESTIONS = 5, GROUPS = 10;
 
@@ -64,6 +68,8 @@ var ACTIONS = {
   setAttendance: { role: "Participant", run: setAttendance_ },
   saveAnswer: { role: "Participant", run: saveAnswer_ },
   saveQuestions: { role: "Ambassador", run: saveQuestions_ },
+  saveReflection: { role: "Participant", run: saveReflection_ },
+  listReflections: { role: "School Admin", run: listReflections_ },
   lessonForm: { role: "School Admin", run: lessonForm_ },
   saveLesson: { role: "School Admin", run: saveLesson_ },
   setState: { role: "School Admin", run: setState_ },
@@ -198,7 +204,7 @@ function start_(p, user) {
 }
 function openLesson_(p, user) {
   var l = findLesson_(user, p.id), marks = marks_(l.lesson_id); // the marks first: a change made while reading is noticed later
-  return { marks: marks, lesson: lessonView_(l, user, true), comments: comments_(l, user), talk: discussion_(l, user) };
+  return { marks: marks, lesson: lessonView_(l, user, true), comments: comments_(l, user), talk: discussion_(l, user), reflect: reflection_(l, user) };
 }
 function startData_(user) {
   var school = schoolOf_(user);
@@ -257,7 +263,7 @@ function lessonView_(l, user, full) {
     id: l.lesson_id, theme: String(l.theme), subject: String(l.subject), grade: String(l.grade_class), teacher: teacher ? String(teacher.name) : String(l.teacher_name || ""), school: school ? String(school.name) : "",
     video: String(l.youtube_id), focus: String(l.focus_point), aim: String(l.aim), lessonDate: dateText_(l.lesson_date), cpdDate: cpd,
     days: cpd ? dayNumber_(cpd) - dayNumber_(today_()) : null, state: state === "Report" && !manage ? "Done" : state, canManage: manage, canGuide: canGuide_(user, l),
-    progress: { commented: rows_(l.box + "/Comments").some(function (c) { return c.lesson_id === l.lesson_id && isMine_(c, user) && !isOff_(c.deleted); }), joined: myAttendance_(l, user).joined, reflected: false }
+    progress: { commented: rows_(l.box + "/Comments").some(function (c) { return c.lesson_id === l.lesson_id && isMine_(c, user) && !isOff_(c.deleted); }), joined: myAttendance_(l, user).joined, reflected: myReflections_(l, user).length > 0 }
   };
   if (manage) { v.schoolId = String(l.school_id); v.teacherId = String(l.teacher_id); v.teacherName = String(l.teacher_name || ""); v.stateByHand = ["Before", "Discussion", "Reflection"].indexOf(l.state) > -1 && l.state === state; }
   if (full) v.files = rows_(l.box + "/LessonFiles").filter(function (f) { return f.lesson_id === l.lesson_id; })
@@ -603,6 +609,52 @@ function saveQuestions_(p, user) {
     others.forEach(function (q, i) { update_(sheet, q, { no: list.length + i + 1 }); });
     return talked_(l, user);
   });
+}
+
+// ---------- Reflection: one for each person. Read by the writer, the School Admin of the writer's school, and Admins. ----------
+function myReflections_(l, user) {
+  return rows_(l.box + "/Reflections").filter(function (r) { return r.lesson_id === l.lesson_id && String(r.user) === String(user.user_id); });
+}
+function reflectionView_(r) {
+  return {
+    learned: String(r.learned), willTry: String(r.will_try), workOn: String(r.work_on).split(",").map(Number).filter(Boolean),
+    rating: Number(r.rating), other: String(r.other), at: new Date(r.updated_at).getTime()
+  };
+}
+function reflection_(l, user) {
+  var state = stateNow_(l), mine = myReflections_(l, user)[0];
+  return {
+    open: state === "Reflection", started: ["Reflection", "Report", "Done"].indexOf(state) > -1, mine: mine ? reflectionView_(mine) : null,
+    question: setting_("rating_question"), low: setting_("rating_low"), high: setting_("rating_high")
+  };
+}
+// No lock: each person only writes the own row.
+function saveReflection_(p, user) {
+  var l = findLesson_(user, p.id), sheet = l.box + "/Reflections", now = new Date(), c = currentCriteria_(), old = myReflections_(l, user);
+  if (stateNow_(l) !== "Reflection") fail_("CLOSED", "The reflection is not open now.");
+  var learned = longText_(p.learned), willTry = longText_(p.willTry), other = longText_(p.other), work = Array.isArray(p.workOn) ? p.workOn : [];
+  if (!learned || !willTry) fail_("BAD_INPUT", "Write what you learned and what you will try.");
+  if ([1, 2, 3, 4, 5].indexOf(p.rating) < 0) fail_("BAD_INPUT", "Choose a number from 1 to 5.");
+  work = work.filter(function (n, i) { return work.indexOf(n) === i; });
+  if (work.length > 2 || work.some(function (n) { return !rows_("Criteria").some(function (x) { return isActive_(x) && Number(x.no) === n; }); })) fail_("BAD_INPUT", "Choose 1 or 2 criteria.");
+  var v = {
+    learned: plain_(learned), will_try: plain_(willTry), work_on: plain_(work.sort().join(",")), rating: p.rating, rating_question: plain_(setting_("rating_question")),
+    other: plain_(other), criteria_set: c.set_id, criteria_version: c.version, updated_at: now
+  };
+  if (old.length) old.forEach(function (r) { update_(sheet, r, v); });
+  else { v.lesson_id = l.lesson_id; v.user = user.user_id; v.created_at = now; append_(sheet, v); }
+  SpreadsheetApp.flush();
+  return reflection_(l, user);
+}
+function listReflections_(p, user) {
+  var l = findLesson_(user, p.id), all = atLeast_(user, "Admin"), people = {}, seen = {}, school = String(user.school_id);
+  rows_("Users").forEach(function (u) { people[u.user_id] = u; });
+  return rows_(l.box + "/Reflections").filter(function (r) {
+    var u = people[r.user];
+    if (r.lesson_id !== l.lesson_id || seen[r.user] || !(all || (u && school !== "" && String(u.school_id) === school))) return false;
+    return seen[r.user] = true;
+  }).map(function (r) { var v = reflectionView_(r); v.name = people[r.user] ? String(people[r.user].name) : "Unknown"; return v; })
+    .sort(function (a, b) { return a.name < b.name ? -1 : 1; });
 }
 
 // ---------- Registration (Google Form). The form does not prove who owns an email: the login code does. ----------

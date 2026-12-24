@@ -158,6 +158,15 @@ window.CLP_API = (function () {
       return call("setAttendance", { id: lessonId, group: v.group, joined: v.joined }).then(function (d) { return talked(lessonId, d); });
     },
     saveAnswer: function (lessonId, v) { return call("saveAnswer", { id: lessonId, gq: v.gq, group: v.group, rev: v.rev, text: v.text }).then(function (d) { return talked(lessonId, d); }); },
+    saveReflection: function (lessonId, v) {
+      return call("saveReflection", { id: lessonId, learned: v.learned, willTry: v.willTry, workOn: v.workOn, rating: v.rating, other: v.other }).then(function (d) {
+        if (seen[lessonId]) seen[lessonId].progress.reflected = true;
+        if (pages[lessonId]) pages[lessonId].reflect = d;
+        if (store.pages[lessonId]) { store.pages[lessonId].reflect = d; write(); }
+        return d;
+      });
+    },
+    listReflections: function (lessonId) { return call("listReflections", { id: lessonId }); }, // never kept on the device
     saveQuestions: function (lessonId, questions, known) { return call("saveQuestions", { id: lessonId, questions: questions, known: known }).then(function (d) { return talked(lessonId, d); }); },
     addComment: function (lessonId, v) { // v.key: the same for every try, so that a comment is never saved twice
       if (URL) return change("addComment", lessonId, { type: v.type, criterion: v.criterion, text: v.text, sec: v.sec, key: v.key });

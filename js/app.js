@@ -107,7 +107,7 @@
     var old = API.peekLesson(id), fresh = old && Date.now() - old.at < FRESH;
     var form = wanted === "edit" && API.hasLogin && me.canCreate ? API.lessonForm(id.split("-")[0]) : null;
     if (form) form.catch(function () {});
-    var quick = old && wanted !== "edit" && (fresh || (wanted !== "manage" && old.lesson.state !== "Draft"));
+    var quick = old && (old.reflect || !API.hasLogin) && wanted !== "edit" && (fresh || (wanted !== "manage" && old.lesson.state !== "Draft"));
     if (quick) try { draw(old); } catch (e) { quick = false; }
     if (quick && fresh) return;
     if (!quick) loading();
@@ -130,7 +130,7 @@
       function drawProgress(l) { prog.textContent = "Your progress: " + count(l.progress) + " / 3"; }
       drawProgress(lesson);
       var head = lessonHead(lesson, stage, h("div", { class: "prog" }, prog, lesson.canGuide ? h("a", { class: "manage", href: link(lesson, "manage") }, "Manage") : null));
-      if (stage === "Before" || (stage === "Discussion" && d.talk)) before(lesson, d.comments, head, drawProgress, stage === "Discussion" ? d.talk : null, d.marks || {});
+      if (stage === "Before" || (stage === "Discussion" && d.talk) || (stage === "Reflection" && d.reflect)) before(lesson, d.comments, head, drawProgress, stage === "Discussion" ? d.talk : null, d.marks || {}, stage === "Reflection" ? d : null);
       else fill(root, head, sampleBar(), h("main", { class: "soon" }, h("h1", null, stage), h("p", null, "This part is not ready yet."),
         h("a", { class: "go", href: link(lesson, "Before") }, "See video and comments")));
     }
@@ -229,7 +229,8 @@
           h("div", { class: "row" }, "Status: ", h("span", { class: "tag s-" + lesson.state }, lesson.state), lesson.stateByHand ? h("span", { class: "small" }, "changed by hand") : null, draft ? null : pick), err,
           h("p", null, when(lesson) + " · YouTube link: " + (lesson.video ? "OK" : "not set") + " · Lesson plan: " + (lesson.files.length ? lesson.files.length + (lesson.files.length > 1 ? " files" : " file") : "none")),
           h("div", { class: "row" }, h("a", { class: "go", href: link(lesson, "edit") }, draft ? "Edit and publish" : "Edit lesson info"))) : null, asked.el),
-        h("div", null, h("section", { class: "box" }, h("h2", null, "Group answers (Discussion)"), h("p", { class: "small" }, "All groups. New answers appear by themselves."), groups, h("div", { class: "row" }, present)))));
+        h("div", null, h("section", { class: "box" }, h("h2", null, "Group answers (Discussion)"), h("p", { class: "small" }, "All groups. New answers appear by themselves."), groups, h("div", { class: "row" }, present)),
+          me.canCreate ? h("section", { class: "box" }, h("h2", null, "Reflections"), reflectionList(lesson)) : null)));
     fill(root, lessonHead(lesson, "", h("div", { class: "prog" }, lesson.school)), page);
   }
   function questionBox(lesson, talk, saved) {
@@ -380,8 +381,8 @@
     }).catch(problem);
   }
 
-  // The page with the video and the comments: "Before", and "Discussion" when talk (the discussion data) is given.
-  function before(lesson, comments, head, drawProgress, talk, marks) {
+  // The page with the video and the comments: "Before", "Discussion" when talk (the discussion data) is given, "Reflection" when after (the page data) is given.
+  function before(lesson, comments, head, drawProgress, talk, marks, after) {
     var filter = { mine: false, type: "", person: "", criterion: 0 }, open = null; // open: { id, mode } for reply, edit, delete
     var draft = drafts[lesson.id] || (drafts[lesson.id] = { type: "Good", criterion: 0, text: "", sec: null });
     var pausedByUs = false;
@@ -414,7 +415,8 @@
     // New comments of the others: asks every few seconds while the page is on the screen, less often when the back end is slow.
     var EVERY = 5000, gone = false, asking = false, mark = marks.mark, talked = marks.talk, next = 0;
     var panel = talk ? discussionPanel(lesson, talk, drawProgress) : null;
-    function later(ms) { clearTimeout(next); if (!gone && API.hasLogin) next = setTimeout(ask, ms); }
+    var reflect = after ? reflectionPanel(lesson, after, drawProgress, function (sec) { player.seek(sec); box.scrollIntoView({ block: "nearest" }); }) : null;
+    function later(ms) { clearTimeout(next); if (!gone && API.hasLogin && !reflect) next = setTimeout(ask, ms); }
     function ask() {
       if (gone || asking || document.hidden) return; // wake() starts it again
       asking = true; var began = Date.now(), wait = 30000;
@@ -434,7 +436,7 @@
     document.addEventListener("visibilitychange", wake);
     later(EVERY);
     soft = function (d) { // newer data than what was shown first
-      mark = d.marks.mark; talked = d.marks.talk; if (panel && panel.turn()) talked = null; else { drawProgress(d.lesson); if (panel) panel.update(d.talk); }
+      mark = d.marks.mark; talked = d.marks.talk; if (panel && panel.turn()) talked = null; else { drawProgress(d.lesson); if (panel) panel.update(d.talk); if (reflect) reflect.update(d); }
       if (busyList()) mark = null; else reload(null, true);
     };
     leave = function () { gone = true; clearTimeout(next); clearInterval(timer); document.removeEventListener("visibilitychange", wake); player.destroy(); };
@@ -540,6 +542,7 @@
       return null;
     }
     function drawList() {
+      if (reflect) return reflect.comments(comments);
       var live = comments.filter(function (c) { return !c.deleted; }), people = [], seen = {};
       live.forEach(function (c) { if (!seen[c.authorId]) { seen[c.authorId] = 1; people.push([c.authorId, c.mine ? c.author + " (you)" : c.author]); } });
       if (filter.person && !seen[filter.person]) filter.person = "";
@@ -629,6 +632,9 @@
 
     hint(); drawList();
     var listBox = h("section", { class: "list" }, h("div", { class: "listtop" }, title, API.hasLogin ? again : null), h("div", { class: "chips" }, fMine, fGood, fImp, fWho, fCrit), items);
+    if (reflect) return fill(root, head, h("main", { class: "lesson talk reflect" },
+      h("div", { class: "left" }, h("div", { class: "video" }, box, h("div", { class: "ctl" }, line, now, " · white marks = comments"), warn), info),
+      h("div", { class: "middle" }, reflect.reference), reflect.form));
     if (panel) {
       var main = h("main", { class: "lesson talk" }), toC = h("button", { type: "button", onclick: function () { side(false); } }, "Comments"), toA = h("button", { type: "button", onclick: function () { side(true); } }, "Group answer");
       var side = function (answer) { main.classList.toggle("answering", answer); toC.setAttribute("aria-pressed", !answer); toA.setAttribute("aria-pressed", answer); };
@@ -749,6 +755,101 @@
     }
     update(data);
     return { questions: questions, answers: answers, update: update, turn: function () { return turns; } };
+  }
+
+  // ---------- Reflection: things to look back at, and the person's own reflection ----------
+  function fold(title, open) {
+    var body = h("div", { class: "foldbody", hidden: !open }), mark = h("span", { "aria-hidden": "true" }, open ? "▾ " : "▸ "), name = h("span", null, title);
+    var top = h("button", { type: "button", class: "foldtop", "aria-expanded": open + "", onclick: function () { body.hidden = !body.hidden; top.setAttribute("aria-expanded", !body.hidden + ""); mark.textContent = body.hidden ? "▸ " : "▾ "; if (el.onopen && !body.hidden) el.onopen(); } }, mark, name);
+    var el = h("section", { class: "refer" }, top, body); el.set = function (t, what) { name.textContent = t; fill(body, what); }; return el;
+  }
+  function stars(r) { return r.rating + " / 5"; }
+  // For School Admins and Admins. Loaded only when it is opened.
+  function reflectionList(lesson) {
+    if (!me.canCreate) return null;
+    var name = me.role === "School Admin" ? "Reflections from your school" : "All reflections", el = fold(name, false);
+    el.onopen = function () {
+      el.set(name, h("p", { class: "small", role: "status" }, "Loading..."));
+      API.listReflections(lesson.id).then(function (a) {
+        el.set(name + " (" + a.length + ")", a.length ? a.map(function (r) {
+          return h("div", { class: "other" }, h("b", null, r.name), h("span", { class: "n" }, " · " + stars(r) + " · " + day(new Date(r.at))),
+            h("p", { class: "n" }, "Learned"), h("p", { class: "tx" }, r.learned), h("p", { class: "n" }, "Will try"), h("p", { class: "tx" }, r.willTry),
+            r.workOn.length ? [h("p", { class: "n" }, "Wants to work on"), h("p", null, r.workOn.map(short).join(", "))] : null, r.other ? [h("p", { class: "n" }, "Questions or other comments"), h("p", { class: "tx" }, r.other)] : null);
+        }) : h("p", { class: "small" }, "No reflections yet."));
+      }).catch(function (x) { if (x.code === "LOGIN") return problem(x); el.set(name, h("p", { class: "msg", role: "alert" }, x.message)); });
+    };
+    return el;
+  }
+  function short(no) { var c = criterion(no); return no + (c ? " " + c.name : ""); }
+  function reflectionPanel(lesson, page, drawProgress, seek) {
+    var data = page.reflect, talk = page.talk, wide = window.innerWidth > 860, key = lesson.id + "/reflection", busyNow = false;
+    var mine = fold("My comments", false), group = fold("Group answer", wide), asked = fold("Guiding Questions", false);
+    var reference = h("section", { class: "refs" }, h("h2", null, "For reference"), mine, group, asked, reflectionList(lesson));
+    var body = h("form", { class: "reflection", novalidate: true, onsubmit: function (e) { e.preventDefault(); send(); } }), form = h("section", { class: "answerside" }, h("h2", null, "Reflection"), h("p", { class: "small" }, "Only you, your School Admin and the project team can read this."), body);
+    function first() { var m = data.mine; return m ? { learned: m.learned, willTry: m.willTry, workOn: m.workOn.slice(), rating: m.rating, other: m.other } : { learned: "", willTry: "", workOn: [], rating: 0, other: "" }; }
+    var v = kept(key) || first(), msg = h("p", { class: "msg", role: "alert" }), said = h("p", { class: "okmsg", role: "status" }), go = h("button", { type: "submit", class: "primary" });
+
+    function comments(all) {
+      var own = all.filter(function (c) { return c.mine && !c.deleted; });
+      mine.set("My comments (" + own.length + ")", own.length ? own.map(function (c) {
+        return h("div", { class: "cm" }, h("button", { type: "button", class: "t", "aria-label": "Play from " + clock(c.sec), onclick: function () { seek(c.sec); } }, clock(c.sec)), h("span", { class: "cb " + (c.type === "Good" ? "g" : "i") }, c.type + " · " + c.criterion), h("span", { class: "tx" }, c.text));
+      }) : h("p", { class: "small" }, "You did not write comments for this lesson."));
+    }
+    function drawTalk() {
+      var g = talk.me.group, some = talk.questions.map(function (q, i) { var a = q.answers.filter(function (x) { return x.group === g; })[0]; return a ? h("div", { class: "gone" }, h("p", { class: "n" }, (talk.questions.length > 1 ? i + 1 + ". " : "") + q.text), h("p", { class: "tx" }, a.text), h("p", { class: "n" }, "written by " + a.by)) : null; }).filter(Boolean);
+      group.set(g ? "Group " + g + " answer" : "Group answer", some.length ? some : h("p", { class: "small" }, g ? "Your group did not save an answer." : "You did not choose a group."));
+      asked.set(talk.questions.length === 1 ? "Guiding Question" : "Guiding Questions", talk.questions.length ? h("ol", { class: "gqlist" + (talk.questions.length > 1 ? "" : " one") }, talk.questions.map(function (q) { return h("li", null, q.text); })) : h("p", { class: "small" }, "Not set."));
+    }
+    function keep() { kept(key, v); said.textContent = msg.textContent = ""; label(); }
+    function label() {
+      go.textContent = busyNow ? "Saving..." : data.mine ? "Save changes" : "Submit"; go.disabled = busyNow;
+      if (data.mine && !kept(key)) { said.textContent = "✓ Saved " + day(new Date(data.mine.at)) + ", " + hour(data.mine.at) + ". You can change it until the lesson is done."; go.disabled = true; }
+    }
+    function area(id, name, need, rows) {
+      var t = h("textarea", { id: id, rows: rows, maxlength: "1000", value: v[id], oninput: function () { v[id] = t.value; keep(); } });
+      return h("div", { class: "field" }, h("label", { for: id }, name, need ? h("i", null, " *") : null), t);
+    }
+    function draw() {
+      if (!data.open) {
+        var m = data.mine;
+        return fill(body, h("p", null, !data.started ? "The reflection opens after the CPD." + (lesson.cpdDate && lesson.days >= 0 ? " CPD date: " + day(lesson.cpdDate) + "." : "") : m ? "The lesson is done. This is your reflection." : "The reflection is closed."),
+          m ? h("div", { class: "own" }, h("p", { class: "n" }, "What I learned from this CPD"), h("p", { class: "tx" }, m.learned), h("p", { class: "n" }, "What I will try in my own lessons"), h("p", { class: "tx" }, m.willTry),
+            m.workOn.length ? [h("p", { class: "n" }, "I want to work on"), h("p", null, m.workOn.map(short).join(", "))] : null, h("p", { class: "n" }, "Rating"), h("p", null, stars(m)), m.other ? [h("p", { class: "n" }, "Questions or other comments"), h("p", { class: "tx" }, m.other)] : null) : null);
+      }
+      var chips = criteria.map(function (c) {
+        var b = h("button", { type: "button", class: "chip w", "aria-pressed": (v.workOn.indexOf(c.no) > -1) + "", onclick: function () {
+          var i = v.workOn.indexOf(c.no); if (i > -1) v.workOn.splice(i, 1); else if (v.workOn.length > 1) { msg.textContent = "Choose 1 or 2. Tap a chosen one to remove it."; return; } else v.workOn.push(c.no);
+          b.setAttribute("aria-pressed", (i < 0) + ""); keep();
+        } }, c.no + " " + c.name); return b;
+      });
+      var rate = [1, 2, 3, 4, 5].map(function (n) {
+        return h("label", { class: "rate" }, h("input", { type: "radio", name: "rating", value: n, checked: v.rating === n, class: "sr", "aria-label": n + (n === 1 ? ", " + data.low : n === 5 ? ", " + data.high : ""), onchange: function () { v.rating = n; keep(); } }), h("span", null, n));
+      });
+      fill(body, area("learned", "What I learned from this CPD", true, 3), area("willTry", "What I will try in my own lessons", true, 3),
+        h("div", { class: "field", role: "group", "aria-label": "I want to work on" }, h("b", null, "I want to work on ", h("span", { class: "n" }, "(choose 1 or 2, optional)")), h("div", { class: "chips" }, chips)),
+        h("fieldset", { class: "field" }, h("legend", null, data.question, h("i", null, " *")), h("div", { class: "rates" }, rate), h("div", { class: "ends" }, h("span", null, "1 = " + data.low), h("span", null, "5 = " + data.high))),
+        area("other", "Questions or other comments", false, 2), msg, said, h("div", { class: "row" }, go));
+      label();
+    }
+    function send() {
+      if (busyNow) return;
+      var need = [[v.learned.trim(), "what you learned"], [v.willTry.trim(), "what you will try"], [v.rating, "a number from 1 to 5"]].filter(function (x) { return !x[0]; }).map(function (x) { return x[1]; });
+      if (need.length) { msg.textContent = "Still needed: " + need.join(", ") + "."; return; }
+      busyNow = true; msg.textContent = said.textContent = ""; var text = JSON.stringify(v); label();
+      API.saveReflection(lesson.id, v).then(function (d) {
+        busyNow = false; data = d; if (JSON.stringify(v) === text) kept(key, null); // something typed while saving stays to be saved
+        lesson.progress.reflected = true; drawProgress(lesson); label();
+      }, function (x) {
+        busyNow = false; if (x.code === "LOGIN") return problem(x); label(); msg.textContent = x.message;
+      });
+    }
+    function update(d) {
+      talk = d.talk; drawTalk(); if (busyNow) return;
+      var same = JSON.stringify(d.reflect) === JSON.stringify(data); data = d.reflect; if (same) return;
+      if (!kept(key)) v = first(); draw();
+    }
+    drawTalk(); draw();
+    return { reference: reference, form: form, comments: comments, update: update };
   }
 
   // Calls again(data) whenever the discussion changes. Stops when the person leaves the page.

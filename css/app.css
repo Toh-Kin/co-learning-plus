@@ -139,6 +139,7 @@ textarea{width:100%;border:1px solid var(--line2);border-radius:8px;padding:8px 
 .rep .text{font-size:12px;padding:4px}.rep .sure{color:var(--red)}
 .need{color:var(--amber);font-size:14px}.need:empty{display:none}
 .okmsg{background:var(--green-bg);color:var(--green);border-radius:10px;padding:10px 12px;font-size:14px}
+.okmsg:empty{display:none}
 button.go{background:#fff}
 .formpage .primary{padding:10px 22px}
 .columns{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}.columns>div,.stackin{display:flex;flex-direction:column;gap:12px;min-width:0}.columns>div{gap:16px}
@@ -162,6 +163,15 @@ button.go{background:#fff}
 .own:empty,.others:empty{display:none}.own{background:var(--green-bg);border-radius:8px;padding:9px 12px}
 .other{border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:14px;overflow-wrap:anywhere}.others{display:flex;flex-direction:column;gap:8px}
 .clash{background:var(--amber-bg);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:14px}
+/* reflection */
+.refs{display:flex;flex-direction:column;gap:10px}.refs h2{font-size:16px}
+.refer{border:1px solid var(--line);border-radius:8px;padding:0 14px;overflow-wrap:anywhere}.refer .foldtop{color:var(--ink);font-size:15px}.foldbody{padding-bottom:12px;display:flex;flex-direction:column;gap:10px}
+.reflection{display:flex;flex-direction:column;gap:16px}.reflection textarea{font-size:16px}
+fieldset{border:0;padding:0;margin:0}legend{font-size:14px;font-weight:600;padding:0;margin-bottom:6px}legend i{font-style:normal;color:var(--red)}
+.chip.w[aria-pressed=true]{background:var(--blue-bg);border-color:var(--blue);color:var(--blue);font-weight:600}
+.rates{display:flex;gap:10px}.rate{position:relative;cursor:pointer}.rate span{display:flex;align-items:center;justify-content:center;width:46px;height:46px;border:1px solid var(--line2);border-radius:50%}
+.rate input:checked+span{background:var(--ink);border-color:var(--ink);color:#fff}.rate input:focus-visible+span{outline:2px solid var(--blue);outline-offset:2px}
+.ends{display:flex;justify-content:space-between;max-width:270px;font-size:12px;color:var(--sub)}
 /* projector */
 .present{min-height:100vh;padding:14px 3vw 5vh;display:flex;flex-direction:column;gap:2.4vh}
 .pbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;color:var(--sub)}.pbar button{border:1px solid var(--line2);border-radius:8px;padding:8px 14px}.pbar a{padding:8px 0}
@@ -207,6 +217,7 @@ button.go{background:#fff}
  .talk.lesson{display:flex}.talk .middle{display:contents}.talk .gqs,.talk .switch,.answerside,.talk .middle>.msg{margin:0 14px}.answerside{padding:0;order:6}
  .talk .gqs{order:3}.talk .switch{order:4;display:flex;border:1px solid var(--line2);border-radius:10px;overflow:hidden}.switch button{flex:1;min-height:44px}.switch [aria-pressed=true]{background:var(--ink);color:#fff}
  .talk .look{display:none}.talk:not(.answering) .answerside{display:none}.talk.answering .list,.talk.answering .gqs{display:none}.talk.answering .video,.talk.answering .morebtn,.talk.answering .info>.more{display:none}
+ .reflect .refs{margin:0 14px;order:1}.reflect .answerside,.talk.reflect:not(.answering) .answerside{display:flex;order:2}.reflect .video{position:static;order:3}.reflect .morebtn{order:4}.reflect .info>.more{order:5}
  .answerside .field select{max-width:none}.foldtop{padding:13px 0}
  select,textarea,.inp select,.sub select,.sub textarea{font-size:16px}
  .chip{min-height:38px;padding:7px 12px}select.chip{font-size:16px;max-width:140px}
