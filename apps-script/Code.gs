@@ -49,6 +49,7 @@ var ACTIONS = {
   getLesson: { role: "Participant", run: function (p, user) { return lessonView_(findLesson_(user, p.id), user, true); } },
   getFile: { role: "Participant", run: getFile_ },
   listComments: { role: "Participant", run: function (p, user) { return comments_(findLesson_(user, p.id), user); } },
+  news: { role: null, run: news_ }, // checks the login itself
   addComment: { role: "Participant", run: addComment_ },
   editComment: { role: "Participant", run: editComment_ },
   deleteComment: { role: "Participant", run: deleteComment_ },
@@ -398,6 +399,22 @@ function comments_(l, user) {
     };
   }).filter(function (c) { return !c.deleted || c.replies.length; }).sort(function (a, b) { return a.sec - b.sec; });
 }
+// Open lesson pages ask every few seconds "is there anything new?". The answer is only a mark that changes with every
+// change; the comments themselves always come from listComments, with all checks. So that many people can ask at once,
+// a person who passed the checks for a lesson is not checked again for one minute.
+function news_(p, user, token) {
+  var cache = CacheService.getScriptCache(), id = String(p.id).slice(0, 60), pass = "pass:" + hash_(String(token) + "|" + id);
+  if (!cache.get(pass)) {
+    findLesson_(requireRole_(requireUser_(token), "Participant"), id);
+    cache.put(pass, "1", 60);
+  }
+  return { mark: cache.get("mark:" + id) || "" };
+}
+function changed_(l, user) { // after every change; returns the new list
+  SpreadsheetApp.flush(); // first the sheet, then the mark: whoever sees the mark also finds the change
+  CacheService.getScriptCache().put("mark:" + l.lesson_id, newId_("M"), 21600);
+  return comments_(l, user);
+}
 function longText_(v) { return String(v === undefined || v === null ? "" : v).replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 1000); }
 // The screen sends the same key again when it did not get an answer, so a comment is not saved twice.
 function keyId_(prefix, key, name, column, user) {
@@ -429,32 +446,32 @@ function addComment_(p, user) {
     v.author = user.user_id; v.created_at = new Date(); v.criteria_set = c.set_id; v.criteria_version = c.version;
     append_(sheet, v);
   }
-  return { id: key.id, comments: comments_(l, user) };
+  return { id: key.id, comments: changed_(l, user) };
 }
 function editComment_(p, user) {
   var l = findLesson_(user, p.id), c = myComment_(l, p.commentId, user), v = checkComment_(p, l);
   v.edited_at = new Date();
   update_(l.box + "/Comments", c, v);
-  return { id: c.comment_id, comments: comments_(l, user) };
+  return { id: c.comment_id, comments: changed_(l, user) };
 }
 function deleteComment_(p, user) {
   var l = findLesson_(user, p.id), c = myComment_(l, p.commentId, user);
   set_(l.box + "/Comments", c, "deleted", true);
-  return { comments: comments_(l, user) };
+  return { comments: changed_(l, user) };
 }
 function setLike_(p, user) {
   var l = findLesson_(user, p.id), c = findComment_(l, p.commentId), sheet = l.box + "/Reactions";
   var mine = rows_(sheet).filter(function (r) { return r.comment_id === c.comment_id && String(r.user) === String(user.user_id); });
   if (mine.length) mine.forEach(function (r) { if (isOff_(r.removed) === !!p.on) set_(sheet, r, "removed", !p.on); });
   else if (p.on) append_(sheet, { lesson_id: l.lesson_id, comment_id: c.comment_id, user: user.user_id, created_at: new Date() });
-  return { id: c.comment_id, comments: comments_(l, user) };
+  return { id: c.comment_id, comments: changed_(l, user) };
 }
 function addReply_(p, user) {
   var l = findLesson_(user, p.id), c = findComment_(l, p.commentId), text = longText_(p.text), sheet = l.box + "/Replies";
   if (!text) fail_("BAD_INPUT", "Write a reply first.");
   var key = keyId_("R", p.key, sheet, "reply_id", user);
   if (!key.saved) append_(sheet, { lesson_id: l.lesson_id, reply_id: key.id, parent_comment_id: c.comment_id, text: plain_(text), author: user.user_id, created_at: new Date() });
-  return { id: c.comment_id, comments: comments_(l, user) };
+  return { id: c.comment_id, comments: changed_(l, user) };
 }
 function deleteReply_(p, user) {
   var l = findLesson_(user, p.id), sheet = l.box + "/Replies";
@@ -462,7 +479,7 @@ function deleteReply_(p, user) {
   if (!r) fail_("NOT_FOUND", "This reply was deleted.");
   if (!isMine_(r, user)) fail_("NO_ACCESS", "You can only change your own replies.");
   set_(sheet, r, "deleted", true);
-  return { comments: comments_(l, user) };
+  return { comments: changed_(l, user) };
 }
 
 // ---------- Registration (Google Form). The form does not prove who owns an email: the login code does. ----------

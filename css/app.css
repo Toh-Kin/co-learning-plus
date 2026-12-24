@@ -133,6 +133,8 @@ textarea{width:100%;border:1px solid var(--line2);border-radius:8px;padding:8px 
 .viewer .area{flex:1;min-height:0;overflow:auto;display:flex;touch-action:pan-x pan-y;overscroll-behavior:contain}
 .viewer .area img{margin:auto;flex:none;display:block;user-select:none;-webkit-user-select:none}
 .noscroll{overflow:hidden}
+.update{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:5;background:#1f1f1e;color:#fff;border-radius:10px;padding:6px 6px 6px 16px;display:flex;align-items:center;gap:12px;font-size:14px;white-space:nowrap}
+.update button{background:#fff;color:#1f1f1e;border-radius:7px;min-height:40px;padding:0 14px}
 .listtop{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .rep .text{font-size:12px;padding:4px}.rep .sure{color:var(--red)}
 .need{color:var(--amber);font-size:14px}.need:empty{display:none}

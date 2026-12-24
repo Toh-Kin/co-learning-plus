@@ -105,6 +105,7 @@ window.CLP_API = (function () {
       return done(db.comments.filter(function (c) { return c.lesson === lessonId && (!c.deleted || c.replies.length); })
         .sort(function (a, b) { return a.sec - b.sec; }).map(commentView));
     },
+    news: function (lessonId) { return call("news", { id: lessonId }); }, // a mark that changes when the comments change
     addComment: function (lessonId, v) { // v.key: the same for every try, so that a comment is never saved twice
       if (URL) return change("addComment", lessonId, { type: v.type, criterion: v.criterion, text: v.text, sec: v.sec, key: v.key });
       var m = check(v); if (m) return fail(m);

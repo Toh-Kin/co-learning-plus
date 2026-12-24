@@ -45,3 +45,17 @@ test("sending the same comment again after a lost answer saves it once", () => {
   const c = o.id; for (let i = 0; i < 2; i++) assert.equal(ok(d("part", "addReply", { commentId: c, text: "x", key })).comments.find(x => x.id === c).replies.length, 1);
 });
 test("writing a comment does not wait for the lock", () => { const { do: d, f } = lesson(); f.state.locked = true; ok(d("part", "addComment", C())); });
+test("the mark for new comments changes with every change, and only then", () => {
+  const { do: d } = lesson(), mark = () => ok(d("sa", "news")).mark; let last = mark(); assert.equal(mark(), last);
+  const c = ok(d("part", "addComment", C())).id, r = () => ok(d("amb", "addReply", { commentId: c, text: "x" })).comments[0].replies.at(-1).id;
+  const next = what => { const m = mark(); assert.notEqual(m, last, what); assert.equal(mark(), m); last = m; };
+  next("add"); const id = r(); next("reply"); ok(d("amb", "setLike", { commentId: c, on: true })); next("like"); ok(d("part", "editComment", { commentId: c, ...C({ text: "y" }) })); next("edit");
+  ok(d("amb", "deleteReply", { replyId: id })); next("delete reply"); ok(d("part", "deleteComment", { commentId: c })); next("delete");
+});
+test("asking for news needs the same rights, and gives no comment text", () => {
+  const { do: d, call, f, id } = lesson(); ok(d("part", "addComment", C()));
+  no(d("other", "news"), "NOT_FOUND"); no(d("nobody", "news"), "LOGIN"); assert.deepEqual(Object.keys(ok(d("sa", "news"))), ["mark"]); no(d("other", "news"), "NOT_FOUND"); no(d("nobody", "news"), "LOGIN");
+  no(call("part", "news", { id: ok(call("sa", "saveLesson", { lesson: basics(f) })).id }), "NOT_FOUND"); no(call("part", "news", {}), "NOT_FOUND");
+  ok(d("part", "news")); const users = f.sheet("Users").data, me = users.find(u => u[0] === "U-part"); me[users[0].indexOf("status")] = "Stopped";
+  no(d("part", "listComments"), "LOGIN"); f.clock.skew += 61000; no(d("part", "news"), "LOGIN");
+});

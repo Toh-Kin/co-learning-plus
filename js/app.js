@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   var API = window.CLP_API, APP = window.CLP_CONFIG.APP_NAME;
-  var root = document.getElementById("app");
+  var root = document.getElementById("app"), VERSION = /[?&]v=([0-9a-f]+)/.exec((document.currentScript || {}).src || "");
   var me = null, criteria = [], leave = null, visit = 0;
   var list = { sort: "action", state: "", box: "" }, drafts = {}, boxes = [], flash = "";
   var STAGES = ["Before", "Discussion", "Reflection"];
@@ -345,10 +345,25 @@
       if (draft.sec === null) hint();
     }
     var timer = setInterval(tick, 500);
-    var shownAt = Date.now();
-    function wake() { if (!document.hidden && Date.now() - shownAt > 20000 && !open) refresh(); } // new comments when the person comes back to this page
+
+    // New comments of the others: asks every few seconds while the page is on the screen, less often when the back end is slow.
+    var EVERY = 5000, gone = false, asking = false, mark = null, next = 0;
+    function later(ms) { clearTimeout(next); if (!gone && API.hasLogin) next = setTimeout(ask, ms); }
+    function ask() {
+      if (gone || asking || document.hidden) return; // wake() starts it again
+      asking = true; var began = Date.now(), wait = 30000;
+      API.news(lesson.id).then(function (d) {
+        wait = Math.max(EVERY, (Date.now() - began) * 2) + Math.random() * 1000;
+        if (gone || d.mark === mark) return;
+        if (busyList()) return; // not while the person is writing in the list: tries again next time
+        return API.listComments(lesson.id).then(function () { if (gone || busyList()) return; mark = d.mark; return reload(null, true); });
+      }).catch(function (x) { if (!gone && x.code === "LOGIN") problem(x); }).then(function () { asking = false; later(wait); });
+    }
+    function busyList() { return !!open || comments.some(function (c) { return c.busy; }); }
+    function wake() { if (!document.hidden) later(0); }
     document.addEventListener("visibilitychange", wake);
-    leave = function () { clearInterval(timer); document.removeEventListener("visibilitychange", wake); player.destroy(); };
+    later(1500);
+    leave = function () { gone = true; clearTimeout(next); clearInterval(timer); document.removeEventListener("visibilitychange", wake); player.destroy(); };
 
     // Lesson information
     var tabInfo = h("button", { type: "button", role: "tab", onclick: function () { tab(true); } }, "Overview");
@@ -427,12 +442,28 @@
       if (again.disabled) return; again.disabled = true; again.textContent = "Loading...";
       API.listComments(lesson.id).then(function () { if (!open) return reload(); }).catch(oops).then(function () { again.disabled = false; again.textContent = "Refresh"; });
     }
-    function reload(showId) {
+    function reload(showId, quiet) { // quiet: new comments of the others, without moving what the person is reading
       return Promise.all([API.listComments(lesson.id, true), API.getLesson(lesson.id, true)]).then(function (r) {
-        shownAt = Date.now(); msg.textContent = ""; comments = r[0]; drawProgress(r[1]); tick(); drawList();
+        if (gone || (quiet && JSON.stringify(r[0]) === JSON.stringify(comments))) return;
+        var had = {}, top = quiet && anchor(); comments.forEach(function (c) { had[c.id] = 1; });
+        if (!quiet) msg.textContent = "";
+        comments = r[0]; drawProgress(r[1]); tick(); drawList();
+        if (quiet) {
+          comments.forEach(function (c) { var e = !had[c.id] && row(c.id); if (e) e.classList.add("new"); });
+          var stay = top && row(top.id), by = stay ? stay.getBoundingClientRect().top - top.y : 0;
+          if (by) { if (items.scrollHeight > items.clientHeight + 1) items.scrollTop += by; else window.scrollBy(0, by); }
+        }
         var el = showId && items.querySelector('[data-id="' + showId + '"]');
         if (el) { el.classList.add("new"); items.scrollTop += el.getBoundingClientRect().top - items.getBoundingClientRect().top - 20; }
       });
+    }
+    function row(id) { return items.querySelector('[data-id="' + id + '"]'); }
+    function anchor() { // the first comment on the screen, when the person has scrolled into the list
+      var limit = Math.max(items.getBoundingClientRect().top, box.getBoundingClientRect().bottom < window.innerHeight / 2 && window.innerWidth < 900 ? box.getBoundingClientRect().bottom : 0);
+      var all = items.querySelectorAll(".cm");
+      if (!all.length || all[0].getBoundingClientRect().top >= limit) return null;
+      for (var i = 0; i < all.length; i++) { var r = all[i].getBoundingClientRect(); if (r.bottom > limit) return { id: all[i].getAttribute("data-id"), y: r.top }; }
+      return null;
     }
     function drawList() {
       var live = comments.filter(function (c) { return !c.deleted; }), people = [], seen = {};
@@ -616,6 +647,19 @@
         h("button", { type: "button", class: "go", onclick: function () { fill(root, h("p", { class: "empty" }, "Loading...")); boot(); } }, "Try again")));
     });
   }
+  // Browsers can keep an old page. Compare with the newest one, and change to it.
+  var checkedAt = 0;
+  function checkVersion(first) {
+    if (!VERSION || !window.fetch || Date.now() - checkedAt < 300000) return; checkedAt = Date.now();
+    fetch(location.pathname, { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : ""; }).then(function (t) {
+      var v = /js\/app\.js\?v=([0-9a-f]+)/.exec(t); if (!v || v[1] === VERSION[1]) return;
+      var again = true; try { again = sessionStorage.getItem("clp-version") === v[1]; sessionStorage.setItem("clp-version", v[1]); } catch (e) {}
+      var a = document.activeElement, writing = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value;
+      if (first && !again && !writing) return location.reload(); // only once for each version
+      if (!document.querySelector(".update")) document.body.appendChild(h("div", { class: "update", role: "status" }, "A new version is ready.", h("button", { type: "button", onclick: function () { location.reload(); } }, "Update")));
+    }).catch(function () {});
+  }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) checkVersion(false); });
   window.addEventListener("hashchange", route);
-  boot();
+  boot(); checkVersion(true);
 })();
