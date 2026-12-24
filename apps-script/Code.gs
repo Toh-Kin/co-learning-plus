@@ -23,7 +23,7 @@ var SHEETS = {
 // Each box has its own spreadsheet with these sheets. In the code they are called "RUB/Lessons" and so on.
 var BOX_SHEETS = {
   Lessons: ["lesson_id", "school_id", "theme", "teacher_id", "subject", "grade_class", "lesson_date", "youtube_id", "cpd_date", "criteria_set", "criteria_version",
-    "aim", "focus_point", "state", "state_on", "created_by", "created_at", "updated_by", "updated_at"],
+    "aim", "focus_point", "state", "state_on", "created_by", "created_at", "updated_by", "updated_at", "teacher_name"], // teacher_name: typed by hand, for a teacher with no account
   LessonFiles: ["file_id", "lesson_id", "drive_id", "name", "type", "size", "added_by", "added_at"]
 };
 var FIRST_SETTINGS = [
@@ -48,8 +48,7 @@ var ACTIONS = {
   saveLesson: { role: "School Admin", run: saveLesson_ },
   setState: { role: "School Admin", run: setState_ },
   addFile: { role: "School Admin", run: addFile_ },
-  deleteFile: { role: "School Admin", run: deleteFile_ },
-  addPerson: { role: "School Admin", run: addPerson_ }
+  deleteFile: { role: "School Admin", run: deleteFile_ }
 };
 
 function doGet() { return ContentService.createTextOutput(APP_NAME + " is running."); }
@@ -218,11 +217,11 @@ function lessonView_(l, user, full) {
   var teacher = rows_("Users").filter(function (u) { return String(u.user_id) === String(l.teacher_id); })[0];
   var school = rows_("Schools").filter(function (s) { return String(s.school_id) === String(l.school_id); })[0];
   var v = {
-    id: l.lesson_id, theme: String(l.theme), subject: String(l.subject), grade: String(l.grade_class), teacher: teacher ? String(teacher.name) : "", school: school ? String(school.name) : "",
+    id: l.lesson_id, theme: String(l.theme), subject: String(l.subject), grade: String(l.grade_class), teacher: teacher ? String(teacher.name) : String(l.teacher_name || ""), school: school ? String(school.name) : "",
     video: String(l.youtube_id), focus: String(l.focus_point), aim: String(l.aim), lessonDate: dateText_(l.lesson_date), cpdDate: cpd,
     days: cpd ? dayNumber_(cpd) - dayNumber_(today_()) : null, state: state === "Report" && !manage ? "Done" : state, canManage: manage
   };
-  if (manage) { v.schoolId = String(l.school_id); v.teacherId = String(l.teacher_id); v.stateByHand = ["Before", "Discussion", "Reflection"].indexOf(l.state) > -1 && l.state === state; }
+  if (manage) { v.schoolId = String(l.school_id); v.teacherId = String(l.teacher_id); v.teacherName = String(l.teacher_name || ""); v.stateByHand = ["Before", "Discussion", "Reflection"].indexOf(l.state) > -1 && l.state === state; }
   if (full) v.files = rows_(l.box + "/LessonFiles").filter(function (f) { return f.lesson_id === l.lesson_id; })
     .map(function (f) { return { id: f.file_id, name: String(f.name), type: f.type, size: Number(f.size) }; });
   return v;
@@ -278,14 +277,14 @@ function saveLesson_(p, user) {
       requireBox_(user, boxId);
     }
     var v = {
-      theme: text_(f.theme, 120), teacher_id: String(f.teacherId || ""), subject: String(f.subject || ""), grade_class: String(f.grade || ""),
+      theme: text_(f.theme, 120), teacher_id: String(f.teacherId || ""), teacher_name: f.teacherId ? "" : text_(f.teacherName, 80), subject: String(f.subject || ""), grade_class: String(f.grade || ""),
       lesson_date: date_(f.lessonDate, "lesson date"), youtube_id: videoId_(f.video), cpd_date: date_(f.cpdDate, "CPD date"), aim: text_(f.aim, 300), focus_point: text_(f.focus, 300)
     };
     var isPerson = people_(school.school_id).some(function (x) { return x.id === v.teacher_id; }), c = currentCriteria_();
     function same(key) { return old && String(old[key]) === v[key]; } // an old choice may stay, also when it left the list
     var missing = [];
     if (!v.theme) missing.push("Theme");
-    if (!v.teacher_id || (!isPerson && !same("teacher_id"))) missing.push("Teacher");
+    if (v.teacher_id ? !isPerson && !same("teacher_id") : !v.teacher_name) missing.push("Teacher");
     if (!v.lesson_date) missing.push("Lesson date");
     if (choicesOf_("subjects").indexOf(v.subject) < 0 && !same("subject")) missing.push("Subject");
     if (choicesOf_("grades").indexOf(v.grade_class) < 0 && !same("grade_class")) missing.push("Grade / class");
@@ -298,7 +297,7 @@ function saveLesson_(p, user) {
       if (missing.length) fail_("MISSING", "To publish, please fill in: " + missing.join(", ") + ".");
     }
     var now = new Date();
-    ["theme", "teacher_id", "subject", "grade_class", "lesson_date", "youtube_id", "cpd_date", "aim", "focus_point"].forEach(function (k) { v[k] = plain_(v[k]); });
+    ["theme", "teacher_id", "teacher_name", "subject", "grade_class", "lesson_date", "youtube_id", "cpd_date", "aim", "focus_point"].forEach(function (k) { v[k] = plain_(v[k]); });
     v.updated_by = user.user_id; v.updated_at = now;
     if (!old) {
       v.lesson_id = newId_(boxId); v.school_id = school.school_id; v.created_by = user.user_id; v.created_at = now;
@@ -363,20 +362,6 @@ function deleteFile_(p, user) {
     removeRows_(l.box + "/LessonFiles", function (r) { return r.file_id === f.file_id; });
     return lessonView_(l, user, true).files;
   });
-}
-
-// A School Admin adds a person of the own school who has not registered. The person is always a Participant.
-function addPerson_(p, user) {
-  var email = cleanEmail_(p.email), person;
-  if (!text_(p.name, 80)) fail_("MISSING", "Please fill in: Full name.");
-  locked_(function () {
-    var school = rows_("Schools").filter(function (s) { return isActive_(s) && s.school_id !== "" && String(s.school_id) === String(atLeast_(user, "Admin") ? p.schoolId : user.school_id); })[0];
-    if (!school) fail_("BAD_INPUT", "Choose a school.");
-    if (findByEmail_(email)) fail_("EXISTS", "This email is already registered. If the person is not in the list, please ask an Admin.");
-    person = newParticipant_(email, p.name, school.school_id, "");
-  });
-  if (MailApp.getRemainingDailyQuota() >= REGISTER_MAIL_RESERVE) sendRegistered_(person, true, "");
-  return { id: person.user_id, name: person.name };
 }
 
 // ---------- Registration (Google Form). The form does not prove who owns an email: the login code does. ----------
@@ -578,8 +563,13 @@ function setup() {
 }
 function makeSheets_(book, sheets) {
   Object.keys(sheets).forEach(function (name) {
-    if (book.getSheetByName(name)) return;
-    var s = book.insertSheet(name), head = sheets[name];
+    var s = book.getSheetByName(name), head = sheets[name];
+    if (s) { // an older sheet: add only the new columns, at the end
+      var have = head_(s), add = head.filter(function (k) { return have.indexOf(k) < 0; });
+      if (add.length) s.getRange(1, have.length + 1, 1, add.length).setValues([add]).setFontWeight("bold");
+      return;
+    }
+    s = book.insertSheet(name);
     s.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight("bold");
     s.setFrozenRows(1);
   });

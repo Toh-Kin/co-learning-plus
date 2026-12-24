@@ -88,7 +88,6 @@ window.CLP_API = (function () {
     lessonForm: function (boxId) { return call("lessonForm", { boxId: boxId }); },
     saveLesson: function (id, lesson, publish) { return call("saveLesson", { id: id || undefined, lesson: lesson, publish: !!publish }).then(realLesson); },
     setState: function (id, state) { return call("setState", { id: id, state: state }).then(realLesson); },
-    addPerson: function (v) { return call("addPerson", v); },
     addFile: function (id, name, data) { return call("addFile", { id: id, name: name, data: data }); },
     deleteFile: function (id, fileId) { return call("deleteFile", { id: id, fileId: fileId }); },
     getFile: function (id, fileId) { return call("getFile", { id: id, fileId: fileId }); },

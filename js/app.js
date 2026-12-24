@@ -207,10 +207,13 @@
         options(s, [["", "Choose", true]].concat(items), cur || ""); return s;
       }
       function pairs(a) { return a.map(function (x) { return [x, x]; }); }
-      function people() { return school.people.map(function (x) { return [x.id, x.name]; }); }
+      function people() { return school.people.map(function (x) { return [x.id, x.name]; }).concat([OTHER]); }
 
       var theme = input("theme", { type: "text", maxlength: "120", value: l.theme || "" });
-      var teacher = choice("teacher", people(), l.teacherId);
+      var OTHER = ["other", "Not in the list: type a name"]; // for example a student teacher with no account
+      var teacher = choice("teacher", people(), l.teacherId || (l.teacherName ? "other" : ""), function () { typed.hidden = teacher.value !== "other"; if (!typed.hidden) teacherName.focus(); });
+      var teacherName = input("teacherName", { type: "text", maxlength: "80", autocomplete: "off", value: l.teacherName || "" });
+      var typed = field(teacherName, "Teacher's name", true, "No email or account is needed."); typed.hidden = teacher.value !== "other";
       var lessonDate = input("lessonDate", { type: "date", value: l.lessonDate || "" });
       var subject = choice("subject", pairs(o.subjects), l.subject), grade = choice("grade", pairs(o.grades), l.grade);
       var video = input("video", { type: "url", placeholder: "Paste the link here", value: l.video ? "https://youtu.be/" + l.video : "", oninput: function () { check(); showVideo(); } });
@@ -219,7 +222,7 @@
       var focus = input("focus", { type: "text", maxlength: "300", placeholder: "What would you like colleagues to look at?", value: l.focus || "" });
       var schoolPick = isNew && o.schools.length > 1 ? choice("school", o.schools.map(function (s) { return [s.id, s.name]; }), school.id, function () {
         school = o.schools.filter(function (s) { return s.id === schoolPick.value; })[0];
-        options(teacher, [["", "Choose", true]].concat(people()), "");
+        options(teacher, [["", "Choose", true]].concat(people()), ""); typed.hidden = true;
       }) : null;
 
       // Video check
@@ -233,20 +236,6 @@
         if (id) preview = window.CLP_PLAYER.create(frame, id, { ready: function () {}, error: function (m) { videoMsg.textContent = m; } });
       }
       leave = stopVideo;
-
-      // Add a person
-      var pName = h("input", { id: "pname", type: "text", maxlength: "80", autocomplete: "off" }), pMail = h("input", { id: "pmail", type: "email", maxlength: "254", autocomplete: "off", autocapitalize: "none" }), pMsg = h("p", { class: "msg", role: "alert" });
-      var pAdd = h("button", { type: "button", class: "primary", onclick: function () {
-        pMsg.textContent = "";
-        busy(pAdd, "Adding...", function () {
-          return API.addPerson({ name: pName.value, email: pMail.value, schoolId: school.id }).then(function (x) {
-            school.people.push(x); options(teacher, [["", "Choose", true]].concat(people()), x.id);
-            pName.value = pMail.value = ""; person.hidden = true; check();
-          }, function (e) { pMsg.textContent = e.message; });
-        });
-      } }, "Add");
-      var person = h("div", { class: "person", hidden: true }, h("p", { class: "small" }, "The person joins your school as a Participant and gets an email."), field(pName, "Full name, as in your school records", true), field(pMail, "Email", true), pMsg,
-        h("div", { class: "row" }, pAdd, h("button", { type: "button", class: "text", onclick: function () { person.hidden = true; } }, "Cancel")));
 
       // Lesson plan files: sent at once for a saved lesson, after saving for a new one
       var fileList = h("ul", { class: "files" }), fileMsg = h("p", { class: "msg", role: "alert" });
@@ -280,7 +269,7 @@
       function empty(a) { return a.filter(function (x) { return !x[1]; }).map(function (x) { return x[0]; }); }
       function check() {
         err.textContent = "";
-        var first = empty([["Theme", theme.value.trim()], ["Teacher", teacher.value], ["Lesson date", lessonDate.value], ["Subject", subject.value], ["Grade / class", grade.value]]);
+        var first = empty([["Theme", theme.value.trim()], ["Teacher", teacher.value === "other" ? teacherName.value.trim() : teacher.value], ["Lesson date", lessonDate.value], ["Subject", subject.value], ["Grade / class", grade.value]]);
         var then = empty([["YouTube link", videoId()], ["CPD date", cpdDate.value]]);
         need.textContent = draft ? (first.length ? "To save a draft, still needed: " + first.join(", ") : then.length ? "To publish, still needed: " + then.join(", ") : "") : first.concat(then).length ? "Still needed: " + first.concat(then).join(", ") : "";
         save.disabled = !!(first.length || (!draft && then.length));
@@ -288,7 +277,7 @@
       }
       function send(btn, pub) {
         err.textContent = "";
-        var data = { schoolId: school.id, theme: theme.value, teacherId: teacher.value, subject: subject.value, grade: grade.value, lessonDate: lessonDate.value, video: video.value, cpdDate: cpdDate.value, aim: aim.value, focus: focus.value };
+        var data = { schoolId: school.id, theme: theme.value, teacherId: teacher.value === "other" ? "" : teacher.value, teacherName: teacher.value === "other" ? teacherName.value : "", subject: subject.value, grade: grade.value, lessonDate: lessonDate.value, video: video.value, cpdDate: cpdDate.value, aim: aim.value, focus: focus.value };
         busy(btn, pub ? "Publishing..." : "Saving...", function () {
           return API.saveLesson(isNew ? "" : lesson.id, data, pub).then(function (saved) {
             var bad = [];
@@ -306,7 +295,7 @@
           h("section", { class: "box" }, h("h2", null, "Basic information"), h("p", { class: "small" }, draft ? "Needed to save a draft" : ""),
             schoolPick ? field(schoolPick, "School", true) : null, field(theme, "Theme (lesson title)", true),
             h("div", { class: "two" },
-              h("div", null, field(teacher, "Teacher", true), h("p", { class: "small" }, "Choose from the registered people of your school. Not in the list? ", h("button", { type: "button", class: "text", onclick: function () { person.hidden = false; pName.focus(); } }, "Add a person")), person),
+              h("div", null, field(teacher, "Teacher", true), h("p", { class: "small" }, "Choose from the registered people of the school, or type a name."), typed),
               field(lessonDate, "Lesson date", true), field(subject, "Subject", true), field(grade, "Grade / class", true))),
           h("section", { class: "box" }, h("h2", null, "Needed to publish"), h("p", { class: "small" }, "Participants can see the lesson once these are filled in and you publish it."),
             field(video, "YouTube link (unlisted)", true), videoMsg, videoBox,

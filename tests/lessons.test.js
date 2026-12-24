@@ -46,7 +46,7 @@ test("only the own School Admin and Admins can change a lesson, also with direct
   const { f, call } = ready(), l = ok(call("sa", "saveLesson", { publish: true, lesson: full(f) }));
   const tries = [["saveLesson", { id: l.id, lesson: full(f, { theme: "X" }) }], ["setState", { id: l.id, state: "Done" }], ["addFile", { id: l.id, name: "a.pdf", data: PDF }], ["deleteFile", { id: l.id, fileId: "F-1" }]];
   for (const [a, p] of tries) { no(call("part", a, p), "NO_ACCESS"); no(call("amb", a, p), "NO_ACCESS"); no(call("saDs", a, p), "NO_ACCESS"); no(call("other", a, p), "NOT_FOUND"); no(call("nobody", a, p), "LOGIN"); }
-  for (const w of ["part", "amb"]) for (const a of ["saveLesson", "lessonForm", "addPerson"]) no(call(w, a, { lesson: full(f) }), "NO_ACCESS");
+  for (const w of ["part", "amb"]) for (const a of ["saveLesson", "lessonForm"]) no(call(w, a, { lesson: full(f) }), "NO_ACCESS");
   assert.equal(ok(call("part", "getLesson", { id: l.id })).theme, "Fractions");
   assert.equal(ok(call("admin", "saveLesson", { id: l.id, lesson: full(f, { theme: "By admin" }) })).theme, "By admin");
   const mine = ok(call("sa", "saveLesson", { lesson: basics(f, { schoolId: "BBB-TTC" }) })); assert.equal(mine.school, "TTC A", "a School Admin cannot choose another school");
@@ -87,9 +87,15 @@ test("lesson plan files: checked by content, limited, private to the area", () =
   for (let i = 0; i < 5; i++) ok(call("sa", "addFile", { id: l.id, name: "p" + i, data: PNG })); no(call("sa", "addFile", { id: l.id, name: "p", data: PNG }), "BAD_FILE");
   assert.equal(ok(call("sa", "deleteFile", { id: l.id, fileId: files[0].id })).length, 5); assert.equal(f.drive.file1.trashed, true); no(call("part", "getFile", { id: l.id, fileId: files[0].id }), "NOT_FOUND");
 });
-test("a School Admin adds people of the own school only, always as Participant", () => {
-  const { f, call } = ready(), p = ok(call("sa", "addPerson", { name: "New Person", email: "New@example.com", schoolId: "BBB-TTC", role: "Admin" }));
-  const row = f.sheet("Users").data.find(r => r[0] === p.id); assert.deepEqual(row.slice(1, 7), ["new@example.com", "New Person", "AAA-TTC", "Participant", "", "Active"]);
-  assert.match(f.mails[0].body, /registered at TTC A as Participant/); assert.equal(ok(call("sa", "saveLesson", { lesson: basics(f, { teacherId: p.id }) })).teacher, "New Person");
-  no(call("sa", "addPerson", { name: "Again", email: "new@example.com" }), "EXISTS"); no(call("sa", "addPerson", { name: " ", email: "b@example.com" }), "MISSING"); no(call("noSchool", "addPerson", { name: "A", email: "c@example.com" }), "BAD_INPUT");
+test("a teacher with no account: a typed name, no email", () => {
+  const { f, call } = ready(), typed = o => basics(f, { teacherId: "", teacherName: "  Student  Teacher ", ...o }), users = f.sheet("Users").data.length;
+  const l = ok(call("sa", "saveLesson", { publish: true, lesson: full(f, { teacherId: "", teacherName: "  Student  Teacher " }) }));
+  assert.equal(l.teacher, "Student Teacher"); assert.equal(ok(call("part", "listLessons", {}))[0].teacher, "Student Teacher"); assert.equal(f.sheet("Users").data.length, users); assert.equal(f.mails.length, 0);
+  no(call("sa", "saveLesson", { lesson: typed({ teacherName: "  " }) }), "MISSING"); assert.equal(ok(call("sa", "saveLesson", { lesson: typed({ teacherName: "=1+1" }) })).teacher, "=1+1");
+  const c = ok(call("sa", "saveLesson", { id: l.id, lesson: full(f, { teacherName: "ignored" }) })); assert.equal(c.teacher, "part"); assert.equal(c.teacherName, "");
+});
+test("setup adds a new column to an older sheet and keeps its lessons", () => {
+  const { f, call } = ready(), l = ok(call("sa", "saveLesson", { lesson: basics(f) })), s = f.boxSheet("AAA", "Lessons"); s.data.forEach(r => r.pop());
+  assert.ok(!s.data[0].includes("teacher_name")); assert.equal(ok(call("sa", "getLesson", { id: l.id })).teacher, "part");
+  f.g.reset_(); f.g.setup(); assert.equal(s.data[0].at(-1), "teacher_name"); assert.equal(ok(call("sa", "saveLesson", { id: l.id, lesson: basics(f, { teacherId: "", teacherName: "New" }) })).teacher, "New");
 });
