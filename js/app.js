@@ -41,7 +41,7 @@
 
   function sampleBar() {
     if (!API.isSample) return null;
-    return h("div", { class: "sample" }, "Sample data. What you write is saved on this device only. ",
+    return h("div", { class: "sample" }, API.hasLogin ? "Sample lessons. What you write is saved on this device only. " : "Sample data. What you write is saved on this device only. ",
       h("button", { class: "text", type: "button", onclick: function () { API.resetSample().then(function () { drafts = {}; route(); }); } }, "Reset sample"));
   }
 
@@ -63,7 +63,8 @@
         fill(grid, rows.length ? rows.map(card) : h("p", { class: "empty" }, "No lessons here."));
       }
       draw();
-      fill(root, h("header", { class: "top" }, h("strong", { class: "brand" }, APP), h("span", { class: "prog" }, me.name)), sampleBar(),
+      fill(root, h("header", { class: "top" }, h("strong", { class: "brand" }, APP), h("div", { class: "row" }, h("span", { class: "prog" }, me.name),
+        API.hasLogin ? h("button", { type: "button", class: "text", onclick: function () { API.logout(); drafts = {}; me = null; showLogin(); } }, "Log out") : null)), sampleBar(),
         h("main", { class: "listpage" }, h("h1", { class: "sr" }, "Lessons"), h("div", { class: "tools" }, sort, state), grid));
     }).catch(problem);
   }
@@ -267,15 +268,102 @@
       h("div", { class: "side" }, h("section", { class: "list" }, title, h("div", { class: "chips" }, fMine, fGood, fImp, fWho), items), form)));
   }
 
+  // ---------- Login ----------
+  function showLogin(message) {
+    if (leave) { leave(); leave = null; }
+    visit++; document.title = "Log in - " + APP; window.scrollTo(0, 0);
+    var w = waiting();
+    if (w && !message) askCode(w); else askEmail("", message);
+  }
+  // Phones may reload the page while the person reads the email, so the app remembers who is waiting for a code.
+  function waiting(email) {
+    try {
+      if (email === undefined) { var w = JSON.parse(localStorage.getItem("clp-waiting")); return w && w.until > Date.now() ? w.email : ""; }
+      if (email) localStorage.setItem("clp-waiting", JSON.stringify({ email: email, until: Date.now() + 600000 })); else localStorage.removeItem("clp-waiting");
+    } catch (e) {}
+    return "";
+  }
+  function loginPage(title) {
+    fill(root, h("main", { class: "login" }, h("h1", null, title), Array.prototype.slice.call(arguments, 1)));
+  }
+  // Runs one request at a time, and shows that the app is working: the back end can take a few seconds.
+  function busy(btn, text, run) {
+    var old = btn.textContent, all = root.querySelectorAll(".login button");
+    if (btn.disabled) return;
+    all.forEach(function (b) { b.disabled = true; }); btn.textContent = text;
+    run().catch(function () {}).then(function () { all.forEach(function (b) { b.disabled = false; }); btn.textContent = old; });
+  }
+  function askEmail(email, message) {
+    var err = h("p", { class: "err", role: "alert" }, message || ""), register = window.CLP_CONFIG.REGISTER_URL;
+    var input = h("input", { type: "email", id: "email", autocomplete: "email", autocapitalize: "none", spellcheck: "false", maxlength: "254", required: true, value: email });
+    var send = h("button", { type: "submit", class: "big" }, "Send me a code");
+    var help = h("div", { class: "stack", hidden: true }, register ? h("a", { class: "big", href: register }, "Register (opens the form)") : h("p", null, "To register, please ask your school or e-Education."),
+      h("button", { type: "button", class: "big second", onclick: function () { askEmail(""); } }, "Try another email"));
+    loginPage(APP, h("p", null, "Log in with your email. No password is needed."),
+      h("form", { class: "stack", novalidate: true, onsubmit: function (e) {
+        e.preventDefault(); err.textContent = "";
+        var typed = input.value.trim().toLowerCase();
+        busy(send, "Sending...", function () {
+          return API.requestCode(typed).then(function () { waiting(typed); askCode(typed); }, function (x) {
+            if (x.code === "WAIT") { waiting(typed); return askCode(typed, x.message); } // an earlier code may still work
+            err.textContent = x.message;
+            if (x.code === "NOT_REGISTERED") { send.hidden = true; help.hidden = false; }
+          });
+        });
+      } }, h("label", { for: "email" }, "Email"), input, err, send, help),
+      register ? h("p", { class: "small" }, "New here? ", h("a", { href: register, class: "u" }, "Register")) : null,
+      h("p", { class: "small" }, "You stay logged in on this device for 30 days."));
+    input.addEventListener("input", function () { err.textContent = ""; send.hidden = false; help.hidden = true; });
+    input.focus();
+  }
+  function askCode(email, message) {
+    var err = h("p", { class: "err", role: "alert" }, message || ""), ok = h("p", { class: "small", role: "status" });
+    var boxes = [0, 1, 2, 3, 4, 5].map(function () { return h("span"); });
+    var input = h("input", { type: "text", inputmode: "numeric", autocomplete: "one-time-code", "aria-label": "6-digit code", oninput: function () {
+      input.value = input.value.replace(/\D/g, "").slice(0, 6); err.textContent = ""; draw();
+    } });
+    function draw() { boxes.forEach(function (b, i) { b.textContent = input.value[i] || ""; b.className = i === Math.min(5, input.value.length) ? "now" : ""; }); }
+    var login = h("button", { type: "submit", class: "big" }, "Log in");
+    var again = h("button", { type: "button", class: "big second", onclick: function () {
+      err.textContent = ok.textContent = "";
+      busy(again, "Sending...", function () {
+        return API.requestCode(email).then(function () { waiting(email); input.value = ""; draw(); ok.textContent = "We sent a new code. Use the newest email."; input.focus(); }, function (x) { err.textContent = x.message; });
+      });
+    } }, "Send a new code");
+    loginPage("Check your email", h("p", null, "We sent a 6-digit code to", h("br"), h("b", null, email)),
+      h("form", { class: "stack", onsubmit: function (e) {
+        e.preventDefault(); ok.textContent = "";
+        if (input.value.length < 6) { err.textContent = "Enter the 6 numbers from the email."; input.focus(); return; }
+        busy(login, "Logging in...", function () {
+          return API.verifyCode(email, input.value).then(begin, function (x) { err.textContent = x.message; input.value = ""; draw(); input.focus(); });
+        });
+      } }, h("div", { class: "code" }, boxes, input), err, login, again, ok),
+      h("p", { class: "small" }, "Not in your inbox? Check the spam folder. The code is valid for 10 minutes."),
+      h("button", { type: "button", class: "text", onclick: function () { waiting(""); askEmail(email); } }, "Use another email"));
+    draw(); input.focus();
+  }
+
   function problem(e) {
+    if (e.code === "LOGIN") return showLogin(e.message);
     fill(root, h("main", { class: "soon" }, h("h1", null, "Something went wrong"), h("p", null, e.message), h("a", { class: "go", href: "#/" }, "Back to lessons")));
   }
   function route() {
+    if (!me) return; // not logged in yet
     if (leave) { leave(); leave = null; }
     var v = ++visit, m = location.hash.match(/^#\/lesson\/([^/]+)(?:\/([a-z]+))?$/), id = "";
     try { id = m ? decodeURIComponent(m[1]) : ""; } catch (e) {}
     window.scrollTo(0, 0);
     if (id) showLesson(v, id, m[2]); else showList(v);
   }
-  Promise.all([API.me(), API.criteria()]).then(function (r) { me = r[0]; criteria = r[1]; window.addEventListener("hashchange", route); route(); }).catch(problem);
+  function begin(d) { waiting(""); me = d.me; criteria = d.criteria; route(); }
+  function boot() {
+    if (!API.loggedIn()) return showLogin();
+    API.start().then(begin).catch(function (e) {
+      if (e.code === "LOGIN") return showLogin(e.message);
+      fill(root, h("main", { class: "soon" }, h("h1", null, "Something went wrong"), h("p", null, e.message),
+        h("button", { type: "button", class: "go", onclick: function () { fill(root, h("p", { class: "empty" }, "Loading...")); boot(); } }, "Try again")));
+    });
+  }
+  window.addEventListener("hashchange", route);
+  boot();
 })();

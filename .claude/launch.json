@@ -1,6 +1,25 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "app", "runtimeExecutable": "python3", "runtimeArgs": ["-m", "http.server", "8123", "--bind", "127.0.0.1"], "port": 8123 }
+    {
+      "name": "app",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8123",
+        "--bind",
+        "127.0.0.1"
+      ],
+      "port": 8123
+    },
+    {
+      "name": "login-test",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "tests/dev-server.js"
+      ],
+      "port": 8124
+    }
   ]
 }

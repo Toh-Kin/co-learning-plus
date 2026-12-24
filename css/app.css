@@ -104,6 +104,21 @@ textarea{width:100%;border:1px solid var(--line2);border-radius:8px;padding:8px 
 .at{font-size:13px;color:var(--sub);margin-left:auto}
 .pause{font-size:13px;color:var(--sub);display:flex;gap:7px;align-items:center}
 .msg{color:var(--red);font-size:13px}.msg:empty{display:none}
+/* login */
+.login{max-width:380px;margin:auto;padding:min(12vh,90px) 20px 40px;display:flex;flex-direction:column;gap:14px}
+.login h1{font-size:22px}.login b{overflow-wrap:anywhere}
+.stack{display:flex;flex-direction:column;gap:12px}
+.login label{font-size:14px;color:var(--sub);margin-bottom:-6px}
+.login input{font:inherit;font-size:16px;color:inherit;width:100%;border:1px solid var(--line2);border-radius:10px;padding:12px}
+.big{display:block;width:100%;text-align:center;background:var(--ink);color:#fff;border:1px solid var(--ink);border-radius:10px;padding:12px}
+.big.second{background:#fff;color:var(--ink);border-color:#a9a9a4}
+.err{background:var(--red-bg);color:var(--red);border-radius:10px;padding:10px 12px;font-size:14px}.err:empty{display:none}
+.small{font-size:13px;color:var(--sub)}.small:empty{display:none}.u{text-decoration:underline}
+.login>.text{align-self:flex-start}
+.code{position:relative;display:flex;gap:8px}
+.code span{flex:1;height:52px;border:1px solid var(--line2);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:22px}
+.code:focus-within .now{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
+.login .code input{position:absolute;inset:0;height:100%;opacity:0;cursor:text}
 /* phone and small tablet: video stays on top, then the form, then the list */
 @media (max-width:860px){
  .top{padding:0 14px}

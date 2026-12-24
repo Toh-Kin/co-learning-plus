@@ -5,6 +5,8 @@ window.CLP_CONFIG = {
   // Public address of the app. If the address changes, change it here
   // and in the Settings sheet (used by emails) once that sheet exists (M2).
   APP_URL: "https://toh-kin.github.io/co-learning-plus/",
-  // Address of the Google Apps Script web app. Empty until M2: the app uses sample data.
-  API_URL: ""
+  // Address of the Google Apps Script web app (it ends with /exec). Empty: no login, sample data only.
+  API_URL: "",
+  // Address of the registration form. Empty until M3.
+  REGISTER_URL: ""
 };

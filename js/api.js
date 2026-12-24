@@ -1,7 +1,29 @@
-// All reading and writing goes through this file. In M1 it uses sample data kept on this device.
-// From M2 the same functions will call the Google Apps Script web app, so the screens do not change.
+// All reading and writing goes through this file.
+// Login and criteria come from the Google Apps Script web app when API_URL is set in config.js.
+// Lessons and comments are still sample data kept on this device (real lessons: M4, real comments: M5).
 window.CLP_API = (function () {
   "use strict";
+  var URL = window.CLP_CONFIG.API_URL, TOKEN = "clp-token", token = null;
+  try { token = localStorage.getItem(TOKEN); } catch (e) {}
+  function keep(t) { token = t; try { if (t) localStorage.setItem(TOKEN, t); else localStorage.removeItem(TOKEN); } catch (e) {} }
+
+  // text/plain keeps the browser from sending a pre-check that Apps Script cannot answer.
+  // The token goes in the body, never in the address.
+  function call(action, params) {
+    var ctl = window.AbortController ? new AbortController() : null, timer = ctl && setTimeout(function () { ctl.abort(); }, 45000);
+    return fetch(URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, credentials: "omit", signal: ctl ? ctl.signal : undefined,
+      body: JSON.stringify({ action: action, params: params || {}, token: token || undefined }) })
+      .then(function (r) { return r.json(); })
+      .catch(function () { throw new Error("Could not connect. Check your internet and try again."); })
+      .then(function (r) {
+        clearTimeout(timer);
+        if (r.ok) return r.data;
+        if (r.code === "LOGIN") keep(null);
+        var e = new Error(r.message); e.code = r.code; throw e;
+      }, function (e) { clearTimeout(timer); throw e; });
+  }
+  function started(d) { S.users[S.me] = d.me.name; return d; } // the sample comments marked "you" get the real name
+
   var KEY = "clp-sample-v1", S = window.CLP_SAMPLE, db = load();
 
   function fresh() { return JSON.parse(JSON.stringify({ comments: S.comments, next: 1 })); }
@@ -42,8 +64,14 @@ window.CLP_API = (function () {
 
   return {
     isSample: true,
-    me: function () { return done({ id: S.me, name: S.users[S.me], role: "Participant" }); },
-    criteria: function () { return done(S.criteria); },
+    hasLogin: !!URL,
+    loggedIn: function () { return !URL || !!token; },
+    requestCode: function (email) { return call("requestCode", { email: email }); },
+    verifyCode: function (email, code) { return call("verifyCode", { email: email, code: code }).then(function (d) { keep(d.token); return started(d); }); },
+    logout: function () { var p = call("logout"); keep(null); return p.catch(function () {}); }, // this device forgets the login even without internet
+    start: function () {
+      return URL ? call("start").then(started) : done({ me: { id: S.me, name: S.users[S.me], role: "Participant" }, criteria: S.criteria });
+    },
     listLessons: function () { return done(S.lessons.map(lessonView)); },
     getLesson: function (id) { var l = findLesson(id); return l ? done(lessonView(l)) : fail("This lesson was not found."); },
     listComments: function (lessonId) {
