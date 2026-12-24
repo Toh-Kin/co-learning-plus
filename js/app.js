@@ -72,7 +72,7 @@
         fill(grid, rows.length ? rows.map(card) : h("p", { class: "empty" }, lessons.length ? "No lessons here." : "No lessons yet."));
       }
       draw();
-      fill(root, h("header", { class: "top" }, h("strong", { class: "brand" }, APP), h("div", { class: "row" }, h("span", { class: "prog" }, me.name),
+      fill(root, h("header", { class: "top hometop" }, h("strong", { class: "brand" }, APP), h("div", { class: "row whoami" }, h("span", { class: "prog" }, me.name), me.role ? h("span", { class: "tag role" }, me.role) : null,
         API.hasLogin ? h("button", { type: "button", class: "text", onclick: function () { API.logout(); drafts = {}; try { sessionStorage.removeItem("clp-answers"); } catch (e) {} me = null; showLogin(); } }, "Log out") : null)), sampleBar(),
         h("main", { class: "listpage" }, h("h1", { class: "sr" }, "Lessons"), h("div", { class: "tools" }, boxPicker(), sort, state,
           me.canCreate ? h("a", { class: "add", href: "#/new" }, "+ New lesson") : null, note), grid));
