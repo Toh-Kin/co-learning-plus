@@ -20,6 +20,18 @@ var SHEETS = {
   LoginLog: ["time", "user_id", "event"],
   RoleChangeLog: ["time", "changed_by", "user_id", "name", "from_role", "to_role"]
 };
+// Each box has its own spreadsheet with these sheets. In the code they are called "RUB/Lessons" and so on.
+var BOX_SHEETS = {
+  Lessons: ["lesson_id", "school_id", "theme", "teacher_id", "subject", "grade_class", "lesson_date", "youtube_id", "cpd_date", "criteria_set", "criteria_version",
+    "aim", "focus_point", "state", "state_on", "created_by", "created_at", "updated_by", "updated_at"],
+  LessonFiles: ["file_id", "lesson_id", "drive_id", "name", "type", "size", "added_by", "added_at"]
+};
+var FIRST_SETTINGS = [
+  ["app_url", "https://toh-kin.github.io/co-learning-plus/", "Address of the app, used in emails"],
+  ["subjects", "Maths, English, Kinyarwanda, SET, Social Studies", "Choices for a new lesson, with commas between them"],
+  ["grades", "P1, P2, P3, P4, P5, P6, Year 1, Year 2, Year 3", "Choices for a new lesson, with commas between them"]
+];
+var MAX_FILES = 6, MAX_FILE_MB = 5;
 
 // ---------- What the screens can ask for. "role" is the lowest role allowed; no "role" means before login. ----------
 var ACTIONS = {
@@ -28,13 +40,23 @@ var ACTIONS = {
   start: { role: "Participant", run: function (p, user) { return startData_(user); } },
   logout: { role: "Participant", run: logout_ },
   getBox: { role: "Participant", run: function (p, user) { return boxView_(requireBox_(user, p.boxId)); } },
-  listBoxes: { role: "Admin", run: function () { return rows_("Boxes").filter(isActive_).map(boxView_); } }
+  listBoxes: { role: "Admin", run: function () { return rows_("Boxes").filter(isActive_).map(boxView_); } },
+  listLessons: { role: "Participant", run: listLessons_ },
+  getLesson: { role: "Participant", run: function (p, user) { return lessonView_(findLesson_(user, p.id), user, true); } },
+  getFile: { role: "Participant", run: getFile_ },
+  lessonForm: { role: "School Admin", run: lessonForm_ },
+  saveLesson: { role: "School Admin", run: saveLesson_ },
+  setState: { role: "School Admin", run: setState_ },
+  addFile: { role: "School Admin", run: addFile_ },
+  deleteFile: { role: "School Admin", run: deleteFile_ },
+  addPerson: { role: "School Admin", run: addPerson_ }
 };
 
 function doGet() { return ContentService.createTextOutput(APP_NAME + " is running."); }
 
 function doPost(e) {
   var out;
+  reset_();
   try {
     var body = {};
     try { body = JSON.parse(e.postData.contents) || {}; } catch (x) { fail_("BAD_REQUEST", "This request is not valid."); }
@@ -149,11 +171,212 @@ function logout_(p, user, token) {
 function startData_(user) {
   var school = schoolOf_(user);
   return {
-    me: { id: String(user.user_id), name: String(user.name), role: role_(user), school: school ? String(school.name) : "", boxId: boxOf_(user) },
+    me: { id: String(user.user_id), name: String(user.name), role: role_(user), school: school ? String(school.name) : "", boxId: boxOf_(user), canCreate: atLeast_(user, "School Admin") },
+    boxes: atLeast_(user, "Admin") ? rows_("Boxes").filter(isActive_).map(boxView_) : [],
     criteria: rows_("Criteria").filter(isActive_).map(function (c) {
       return { set: String(c.set_id), version: Number(c.version), no: Number(c.no), name: c.short_name, good: c.good, improvement: c.improvement };
     })
   };
+}
+
+// ---------- Lessons ----------
+// Participants see the lessons of their box. A School Admin edits the lessons of the own school only. Admins edit all.
+function canManage_(user, lesson) {
+  return atLeast_(user, "Admin") || (atLeast_(user, "School Admin") && user.school_id !== "" && String(user.school_id) === String(lesson.school_id));
+}
+function findLesson_(user, id, manage) { // the ID starts with the box: "RUB-1a2b3c"
+  var boxId = String(id || "").split("-")[0];
+  if (!boxId || (!atLeast_(user, "Admin") && boxId !== boxOf_(user))) fail_("NOT_FOUND", "This lesson was not found.");
+  requireBox_(user, boxId);
+  var l = rows_(boxId + "/Lessons").filter(function (r) { return r.lesson_id === id; })[0];
+  if (!l || (stateNow_(l) === "Draft" && !canManage_(user, l))) fail_("NOT_FOUND", "This lesson was not found.");
+  if (manage && !canManage_(user, l)) fail_("NO_ACCESS", "You can only change the lessons of your school.");
+  l.box = boxId;
+  return l;
+}
+function listLessons_(p, user) {
+  var boxId = atLeast_(user, "Admin") ? p.boxId || (rows_("Boxes").filter(isActive_)[0] || {}).box_id : boxOf_(user);
+  if (!boxId) fail_("NO_SCHOOL", "Your school is not set yet. Please ask your administrator.");
+  requireBox_(user, boxId);
+  return rows_(boxId + "/Lessons").filter(function (l) { l.box = boxId; return l.lesson_id !== "" && (stateNow_(l) !== "Draft" || canManage_(user, l)); })
+    .map(function (l) { return lessonView_(l, user); });
+}
+function today_() { return Utilities.formatDate(new Date(), TIME_ZONE, "yyyy-MM-dd"); }
+function dateText_(v) { return v instanceof Date || Object.prototype.toString.call(v) === "[object Date]" ? Utilities.formatDate(v, TIME_ZONE, "yyyy-MM-dd") : String(v || ""); }
+function dayNumber_(text) { return Date.UTC(+text.slice(0, 4), +text.slice(5, 7) - 1, +text.slice(8, 10)) / 86400000; }
+function stateByDate_(cpd, on) { return !cpd || on < cpd ? "Before" : on === cpd ? "Discussion" : "Reflection"; }
+// "Auto" follows the CPD date. A state chosen by hand stays until the date brings the next change.
+function stateNow_(l) {
+  var s = String(l.state), cpd = dateText_(l.cpd_date), byDate = stateByDate_(cpd, today_()), on = dateText_(l.state_on);
+  if (s === "Report" || s === "Done") return s;
+  if (s === "Auto") return byDate;
+  if (["Before", "Discussion", "Reflection"].indexOf(s) < 0) return "Draft"; // an unknown value stays hidden
+  return !on || stateByDate_(cpd, on) === byDate ? s : byDate;
+}
+function lessonView_(l, user, full) {
+  var state = stateNow_(l), manage = canManage_(user, l), cpd = dateText_(l.cpd_date);
+  var teacher = rows_("Users").filter(function (u) { return String(u.user_id) === String(l.teacher_id); })[0];
+  var school = rows_("Schools").filter(function (s) { return String(s.school_id) === String(l.school_id); })[0];
+  var v = {
+    id: l.lesson_id, theme: String(l.theme), subject: String(l.subject), grade: String(l.grade_class), teacher: teacher ? String(teacher.name) : "", school: school ? String(school.name) : "",
+    video: String(l.youtube_id), focus: String(l.focus_point), aim: String(l.aim), lessonDate: dateText_(l.lesson_date), cpdDate: cpd,
+    days: cpd ? dayNumber_(cpd) - dayNumber_(today_()) : null, state: state === "Report" && !manage ? "Done" : state, canManage: manage
+  };
+  if (manage) { v.schoolId = String(l.school_id); v.teacherId = String(l.teacher_id); v.stateByHand = ["Before", "Discussion", "Reflection"].indexOf(l.state) > -1 && l.state === state; }
+  if (full) v.files = rows_(l.box + "/LessonFiles").filter(function (f) { return f.lesson_id === l.lesson_id; })
+    .map(function (f) { return { id: f.file_id, name: String(f.name), type: f.type, size: Number(f.size) }; });
+  return v;
+}
+
+function people_(schoolId) {
+  return rows_("Users").filter(function (u) { return isActive_(u) && u.user_id !== "" && String(u.school_id) === String(schoolId); })
+    .map(function (u) { return { id: String(u.user_id), name: String(u.name) }; }).sort(function (a, b) { return a.name < b.name ? -1 : 1; });
+}
+function choicesOf_(key) { return setting_(key).split(",").map(function (s) { return s.trim(); }).filter(Boolean); }
+function currentCriteria_() { return rows_("Criteria").filter(isActive_)[0]; }
+function schoolsToManage_(user, boxId) {
+  return rows_("Schools").filter(function (s) {
+    return isActive_(s) && s.school_id !== "" && canManage_(user, s) && (!atLeast_(user, "Admin") || String(s.box_id) === String(boxId));
+  });
+}
+function lessonForm_(p, user) {
+  var boxId = atLeast_(user, "Admin") ? p.boxId : boxOf_(user);
+  requireBox_(user, boxId);
+  var c = currentCriteria_();
+  return {
+    schools: schoolsToManage_(user, boxId).map(function (s) { return { id: String(s.school_id), name: String(s.name), people: people_(s.school_id) }; }),
+    subjects: choicesOf_("subjects"), grades: choicesOf_("grades"),
+    criteria: c ? c.set_name + " v" + c.version + " (" + rows_("Criteria").filter(isActive_).length + " items)" : ""
+  };
+}
+
+function text_(v, max) { return String(v === undefined || v === null ? "" : v).replace(/\s+/g, " ").trim().slice(0, max); }
+function plain_(v) { return v === "" ? "" : "'" + v; } // the sheet keeps it as text: never a formula, a number or a date
+function date_(v, label) {
+  var t = String(v || "").trim();
+  if (!t) return "";
+  var d = /^20\d\d-\d\d-\d\d$/.test(t) ? new Date(t + "T00:00:00Z") : null;
+  if (!d || isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== t) fail_("BAD_INPUT", "Check the " + label + ".");
+  return t;
+}
+function videoId_(v) {
+  var t = String(v || "").trim();
+  if (!t) return "";
+  var m = t.match(/^(?:https?:\/\/)?(?:www\.|m\.)?(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/))([\w-]{11})(?![\w-])/) || t.match(/^([\w-]{11})$/);
+  if (!m) fail_("BAD_INPUT", "This is not a YouTube link. Copy the link from YouTube again.");
+  return m[1];
+}
+function saveLesson_(p, user) {
+  var f = p.lesson || {}, id = p.id;
+  return locked_(function () {
+    var old = id ? findLesson_(user, id, true) : null, school, boxId;
+    if (old) { boxId = old.box; school = { school_id: old.school_id }; } else {
+      var schoolId = atLeast_(user, "Admin") ? f.schoolId : user.school_id;
+      school = rows_("Schools").filter(function (s) { return isActive_(s) && s.school_id !== "" && String(s.school_id) === String(schoolId); })[0];
+      if (!school) fail_("BAD_INPUT", "Choose a school.");
+      boxId = String(school.box_id);
+      requireBox_(user, boxId);
+    }
+    var v = {
+      theme: text_(f.theme, 120), teacher_id: String(f.teacherId || ""), subject: String(f.subject || ""), grade_class: String(f.grade || ""),
+      lesson_date: date_(f.lessonDate, "lesson date"), youtube_id: videoId_(f.video), cpd_date: date_(f.cpdDate, "CPD date"), aim: text_(f.aim, 300), focus_point: text_(f.focus, 300)
+    };
+    var isPerson = people_(school.school_id).some(function (x) { return x.id === v.teacher_id; }), c = currentCriteria_();
+    function same(key) { return old && String(old[key]) === v[key]; } // an old choice may stay, also when it left the list
+    var missing = [];
+    if (!v.theme) missing.push("Theme");
+    if (!v.teacher_id || (!isPerson && !same("teacher_id"))) missing.push("Teacher");
+    if (!v.lesson_date) missing.push("Lesson date");
+    if (choicesOf_("subjects").indexOf(v.subject) < 0 && !same("subject")) missing.push("Subject");
+    if (choicesOf_("grades").indexOf(v.grade_class) < 0 && !same("grade_class")) missing.push("Grade / class");
+    if (missing.length) fail_("MISSING", "Please fill in: " + missing.join(", ") + ".");
+    var open = old && stateNow_(old) !== "Draft";
+    if (p.publish || open) {
+      if (!v.youtube_id) missing.push("YouTube link");
+      if (!v.cpd_date) missing.push("CPD date");
+      if (!c) missing.push("Evaluation criteria");
+      if (missing.length) fail_("MISSING", "To publish, please fill in: " + missing.join(", ") + ".");
+    }
+    var now = new Date();
+    ["theme", "teacher_id", "subject", "grade_class", "lesson_date", "youtube_id", "cpd_date", "aim", "focus_point"].forEach(function (k) { v[k] = plain_(v[k]); });
+    v.updated_by = user.user_id; v.updated_at = now;
+    if (!old) {
+      v.lesson_id = newId_(boxId); v.school_id = school.school_id; v.created_by = user.user_id; v.created_at = now;
+      v.criteria_set = c ? c.set_id : ""; v.criteria_version = c ? c.version : "";
+      v.state = p.publish ? "Auto" : "Draft";
+      append_(boxId + "/Lessons", v);
+      id = v.lesson_id;
+    } else {
+      if (p.publish && !open) { v.state = "Auto"; v.state_on = ""; }
+      else if (open && dateText_(old.cpd_date) !== v.cpd_date.slice(1) && old.state !== "Report" && old.state !== "Done") { v.state = "Auto"; v.state_on = ""; } // a new date starts again from the date
+      update_(boxId + "/Lessons", old, v);
+    }
+    return lessonView_(findLesson_(user, id, true), user, true);
+  });
+}
+function setState_(p, user) {
+  return locked_(function () {
+    var l = findLesson_(user, p.id, true);
+    if (["Auto", "Draft", "Before", "Discussion", "Reflection", "Done"].indexOf(p.state) < 0) fail_("BAD_INPUT", "Choose a status.");
+    if (stateNow_(l) === "Draft") fail_("BAD_INPUT", "Publish the lesson first.");
+    update_(l.box + "/Lessons", l, { state: p.state, state_on: p.state === "Auto" ? "" : plain_(today_()), updated_by: user.user_id, updated_at: new Date() });
+    return lessonView_(findLesson_(user, p.id, true), user, true);
+  });
+}
+
+// ---------- Lesson plan files (PDF, JPEG, PNG). They stay private in Drive: people get them only through here. ----------
+function fileType_(b) { // looks at the content, not at the name
+  function starts(list) { return list.every(function (x, i) { return (b[i] & 255) === x; }); }
+  return starts([0x25, 0x50, 0x44, 0x46]) ? "application/pdf" : starts([0xFF, 0xD8, 0xFF]) ? "image/jpeg" : starts([0x89, 0x50, 0x4E, 0x47]) ? "image/png" : "";
+}
+function addFile_(p, user) {
+  var l = findLesson_(user, p.id, true), sheet = l.box + "/LessonFiles", data = String(p.data || ""), bytes = [];
+  if (data.length > MAX_FILE_MB * 1024 * 1024 * 4 / 3 + 4) fail_("BAD_FILE", "This file is too big. The limit is " + MAX_FILE_MB + " MB.");
+  try { bytes = Utilities.base64Decode(data); } catch (e) {}
+  var type = fileType_(bytes), ext = { "application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png" }[type];
+  if (!type) fail_("BAD_FILE", "Use a PDF, JPEG or PNG file.");
+  var name = (text_(p.name, 200).replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/[<>:"\/\\|?*]/g, "").replace(/^[\s=+\-@']+/, "").slice(0, 80) || "Lesson plan") + ext;
+  function count() { return rows_(sheet).filter(function (f) { return f.lesson_id === l.lesson_id; }).length; }
+  if (count() >= MAX_FILES) fail_("BAD_FILE", "A lesson can have up to " + MAX_FILES + " files.");
+  var file = DriveApp.getFolderById(prop_("FILES_FOLDER_ID")).createFile(Utilities.newBlob(bytes, type, l.lesson_id + " " + name));
+  try {
+    locked_(function () {
+      if (count() >= MAX_FILES) fail_("BAD_FILE", "A lesson can have up to " + MAX_FILES + " files.");
+      append_(sheet, { file_id: newId_("F"), lesson_id: l.lesson_id, drive_id: file.getId(), name: plain_(name), type: type, size: bytes.length, added_by: user.user_id, added_at: new Date() });
+    });
+  } catch (e) { file.setTrashed(true); throw e; }
+  return lessonView_(l, user, true).files;
+}
+function findFile_(l, fileId) {
+  var f = rows_(l.box + "/LessonFiles").filter(function (r) { return r.lesson_id === l.lesson_id && r.file_id === fileId; })[0];
+  if (!f) fail_("NOT_FOUND", "This file was not found.");
+  return f;
+}
+function getFile_(p, user) {
+  var f = findFile_(findLesson_(user, p.id), p.fileId);
+  return { name: String(f.name), type: f.type, data: Utilities.base64Encode(DriveApp.getFileById(f.drive_id).getBlob().getBytes()) };
+}
+function deleteFile_(p, user) {
+  return locked_(function () {
+    var l = findLesson_(user, p.id, true), f = findFile_(l, p.fileId);
+    DriveApp.getFileById(f.drive_id).setTrashed(true); // stays in the Drive trash for 30 days
+    removeRows_(l.box + "/LessonFiles", function (r) { return r.file_id === f.file_id; });
+    return lessonView_(l, user, true).files;
+  });
+}
+
+// A School Admin adds a person of the own school who has not registered. The person is always a Participant.
+function addPerson_(p, user) {
+  var email = cleanEmail_(p.email), person;
+  if (!text_(p.name, 80)) fail_("MISSING", "Please fill in: Full name.");
+  locked_(function () {
+    var school = rows_("Schools").filter(function (s) { return isActive_(s) && s.school_id !== "" && String(s.school_id) === String(atLeast_(user, "Admin") ? p.schoolId : user.school_id); })[0];
+    if (!school) fail_("BAD_INPUT", "Choose a school.");
+    if (findByEmail_(email)) fail_("EXISTS", "This email is already registered. If the person is not in the list, please ask an Admin.");
+    person = newParticipant_(email, p.name, school.school_id, "");
+  });
+  if (MailApp.getRemainingDailyQuota() >= REGISTER_MAIL_RESERVE) sendRegistered_(person, true, "");
+  return { id: person.user_id, name: person.name };
 }
 
 // ---------- Registration (Google Form). The form does not prove who owns an email: the login code does. ----------
@@ -178,14 +401,18 @@ function register_(a) {
       return;
     }
     var school = rows_("Schools").filter(function (s) { return isActive_(s) && String(s.name) === String(a[FORM.school]); })[0];
-    user = { user_id: newId_("U"), email: email, name: cleanName_(a[FORM.name]), school_id: school ? school.school_id : "", role: ROLES[0], requested_role: wanted, status: "Active", created_at: new Date() };
-    append_("Users", user);
+    user = newParticipant_(email, a[FORM.name], school ? school.school_id : "", wanted);
     isNew = true;
   });
   if (!isActive_(user)) return "NOT_ACTIVE";
   if (MailApp.getRemainingDailyQuota() < REGISTER_MAIL_RESERVE) return "MAIL_LIMIT"; // login codes come first
   sendRegistered_(user, isNew, wanted);
   return isNew ? "NEW" : "EXISTING";
+}
+function newParticipant_(email, name, schoolId, wanted) {
+  var user = { user_id: newId_("U"), email: email, name: cleanName_(name), school_id: schoolId, role: ROLES[0], requested_role: wanted, status: "Active", created_at: new Date() };
+  append_("Users", user);
+  return user;
 }
 function cleanName_(v) { // no formulas in the sheet and no web links in the email
   return String(v || "").replace(/[\s]+/g, " ").replace(/[<>\/\\:="@]/g, "").replace(/^[\s+\-']+/, "").trim().slice(0, 80) || "No name";
@@ -246,39 +473,59 @@ function newCode_() { return ("00000" + parseInt(hash_(Utilities.getUuid()).slic
 function newId_(prefix) { return prefix + "-" + Utilities.getUuid().replace(/-/g, "").slice(0, 10); }
 
 // ---------- Sheets ----------
-var book_ = null; // opened once per call
+var books_ = {}, memo_ = {}; // each spreadsheet is opened, and each sheet read, once per call
+function reset_() { books_ = {}; memo_ = {}; }
 function prop_(key) {
   var v = PropertiesService.getScriptProperties().getProperty(key);
   if (!v) throw new Error("Run setup() first. Missing: " + key);
   return v;
 }
+function book_(boxId) { // no box: the admin data
+  if (books_[boxId]) return books_[boxId];
+  var id = prop_("ADMIN_SHEET_ID");
+  if (boxId) {
+    var box = rows_("Boxes").filter(function (b) { return String(b.box_id) === boxId; })[0];
+    id = box && box.spreadsheet_id;
+    if (!id) throw new Error("Run setup() first. No spreadsheet for box: " + boxId);
+  }
+  return books_[boxId] = SpreadsheetApp.openById(id);
+}
 function sheet_(name) {
-  book_ = book_ || SpreadsheetApp.openById(prop_("ADMIN_SHEET_ID"));
-  var s = book_.getSheetByName(name);
+  var at = name.split("/"), s = at.length > 1 ? book_(at[0]).getSheetByName(at[1]) : book_("").getSheetByName(name);
   if (!s) throw new Error("Missing sheet: " + name);
   return s;
 }
 function rows_(name) { // columns are found by their heading, so their order can change
+  if (memo_[name]) return memo_[name].slice();
   var values = sheet_(name).getDataRange().getValues(), head = values.shift();
-  return values.map(function (v, i) {
+  memo_[name] = values.map(function (v, i) {
     var row = { _row: i + 2 };
     head.forEach(function (k, c) { row[k] = v[c]; });
     return row;
   });
+  return memo_[name].slice();
 }
 function head_(sheet) { return sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0]; }
 function append_(name, obj) {
   var s = sheet_(name);
+  delete memo_[name];
   s.appendRow(head_(s).map(function (k) { return obj[k] === undefined ? "" : obj[k]; }));
 }
 function set_(name, row, key, value) {
   var s = sheet_(name), col = head_(s).indexOf(key);
   if (col < 0) throw new Error("Missing column: " + name + "." + key);
+  delete memo_[name];
   s.getRange(row._row, col + 1).setValue(value);
+}
+function update_(name, row, changes) { // writes the whole row at once
+  var s = sheet_(name), head = head_(s), range = s.getRange(row._row, 1, 1, head.length), now = range.getValues()[0];
+  delete memo_[name];
+  range.setValues([head.map(function (k, i) { return k in changes ? changes[k] : typeof now[i] === "string" ? plain_(now[i]) : now[i]; })]);
 }
 function removeRows_(name, test) {
   var s = sheet_(name);
   rows_(name).filter(test).reverse().forEach(function (r) { s.deleteRow(r._row); });
+  delete memo_[name];
 }
 function setting_(key) {
   var row = rows_("Settings").filter(function (r) { return r.key === key; })[0];
@@ -287,6 +534,7 @@ function setting_(key) {
 function locked_(run) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) fail_("BUSY", "The system is busy. Please try again.");
+  memo_ = {}; // read again: another person may have changed the data while we waited
   try { var out = run(); SpreadsheetApp.flush(); return out; } finally { lock.releaseLock(); }
 }
 
@@ -296,16 +544,9 @@ function setup() {
   if (!props.getProperty("SECRET")) props.setProperty("SECRET", Utilities.getUuid() + Utilities.getUuid());
   var id = props.getProperty("ADMIN_SHEET_ID"), book = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.create(APP_NAME + " - Admin data");
   if (!id) { props.setProperty("ADMIN_SHEET_ID", book.getId()); book.setSpreadsheetTimeZone(TIME_ZONE); }
-  book_ = book;
-
-  Object.keys(SHEETS).forEach(function (name) {
-    if (book.getSheetByName(name)) return;
-    var s = book.insertSheet(name), head = SHEETS[name];
-    s.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight("bold");
-    s.setFrozenRows(1);
-  });
-  var first = book.getSheetByName("Sheet1") || book.getSheetByName("シート1");
-  if (first && first.getLastRow() === 0) book.deleteSheet(first);
+  reset_();
+  books_[""] = book;
+  makeSheets_(book, SHEETS);
 
   choices_("Users", "role", ROLES);
   choices_("Users", "requested_role", ROLES);
@@ -316,7 +557,11 @@ function setup() {
   choicesFrom_("Schools", "box_id", "Boxes", "box_id");
 
   sortBoxes_();
-  if (!rows_("Settings").length) append_("Settings", { key: "app_url", value: "https://toh-kin.github.io/co-learning-plus/", note: "Address of the app, used in emails" });
+  makeBoxBooks_();
+  if (!props.getProperty("FILES_FOLDER_ID")) props.setProperty("FILES_FOLDER_ID", DriveApp.createFolder(APP_NAME + " - Lesson plan files").getId());
+  FIRST_SETTINGS.forEach(function (x) {
+    if (!rows_("Settings").some(function (r) { return r.key === x[0]; })) append_("Settings", { key: x[0], value: x[1], note: x[2] });
+  });
   if (!rows_("Criteria").length) FIRST_CRITERIA.forEach(function (c, i) {
     append_("Criteria", { set_id: "RP", set_name: "Rwanda Primary", version: 1, no: i + 1, short_name: c[0], good: c[1], improvement: c[2], status: "Active" });
   });
@@ -330,6 +575,24 @@ function setup() {
   setupTrigger_("onAdminEdit", function (t) { return t.forSpreadsheet(book).onEdit(); });
   console.log("Registration form: " + formUrl);
   console.log("Setup is done. Open the admin data here: " + book.getUrl());
+}
+function makeSheets_(book, sheets) {
+  Object.keys(sheets).forEach(function (name) {
+    if (book.getSheetByName(name)) return;
+    var s = book.insertSheet(name), head = sheets[name];
+    s.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight("bold");
+    s.setFrozenRows(1);
+  });
+  var first = book.getSheetByName("Sheet1") || book.getSheetByName("シート1");
+  if (first && first.getLastRow() === 0) book.deleteSheet(first);
+}
+function makeBoxBooks_() {
+  rows_("Boxes").filter(isActive_).forEach(function (b) {
+    if (b.box_id === "") return;
+    var id = b.spreadsheet_id, book = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.create(APP_NAME + " - Box " + b.box_id);
+    if (!id) { book.setSpreadsheetTimeZone(TIME_ZONE); set_("Boxes", b, "spreadsheet_id", book.getId()); }
+    makeSheets_(book, BOX_SHEETS);
+  });
 }
 // A TTC and its demonstration school share one box: "RUB-TTC" and "RUB-DS" go to the box "RUB".
 // Only schools with no box yet, or in the first temporary box (BOX1), are moved.
@@ -365,8 +628,8 @@ function setupForm_(props, book) {
   var before = book.getSheets().map(function (s) { return s.getSheetId(); });
   form.setDestination(FormApp.DestinationType.SPREADSHEET, book.getId());
   SpreadsheetApp.flush();
-  book_ = SpreadsheetApp.openById(book.getId());
-  book_.getSheets().forEach(function (s) { if (before.indexOf(s.getSheetId()) < 0) s.setName("FormResponses"); });
+  books_[""] = SpreadsheetApp.openById(book.getId());
+  books_[""].getSheets().forEach(function (s) { if (before.indexOf(s.getSheetId()) < 0) s.setName("FormResponses"); });
   return form.getPublishedUrl();
 }
 function setupTrigger_(name, make) {

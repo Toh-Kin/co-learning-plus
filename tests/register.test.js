@@ -1,11 +1,11 @@
 const test = require("node:test"), assert = require("node:assert"), fake = require("./fake-google");
-function ready() { const f = fake(); f.g.setup(); f.addSamples(); f.g.book_ = null; f.g.setup(); return f; }
+function ready() { const f = fake(); f.g.setup(); f.addSamples(); f.g.reset_(); f.g.setup(); return f; }
 const answers = o => ({ "Email": "new.teacher@example.com", "Type your email again": "New.Teacher@example.com ", "Full name, as in your school records": "New Teacher", "School": "Sample DS", "Role you are applying for": "Participant", ...o });
 const user = (f, email) => f.sheet("Users").data.find(r => String(r[1]).trim().toLowerCase() === email);
 
 test("setup makes one form, after the schools are there, and can run again", () => {
   const f = fake(); f.g.setup(); assert.equal(f.form.made, 0); assert.match(f.logs.join(), /Add the schools/);
-  f.addSamples(); for (let i = 0; i < 2; i++) { f.g.book_ = null; f.g.setup(); }
+  f.addSamples(); for (let i = 0; i < 2; i++) { f.g.reset_(); f.g.setup(); }
   assert.equal(f.form.made, 1); assert.deepEqual(f.triggers, ["onRegister", "onAdminEdit"]);
   assert.ok(f.sheet("FormResponses")); assert.deepEqual([...f.form.items[3].choices], ["Sample TTC", "Sample DS", "Other School"]);
 });

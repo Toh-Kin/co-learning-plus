@@ -4,7 +4,7 @@
   var API = window.CLP_API, APP = window.CLP_CONFIG.APP_NAME;
   var root = document.getElementById("app");
   var me = null, criteria = [], leave = null, visit = 0;
-  var list = { sort: "action", state: "" }, drafts = {};
+  var list = { sort: "action", state: "", box: "" }, drafts = {}, boxes = [], flash = "";
   var STAGES = ["Before", "Discussion", "Reflection"];
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -41,66 +41,281 @@
 
   function sampleBar() {
     if (!API.isSample) return null;
-    return h("div", { class: "sample" }, API.hasLogin ? "Sample lessons. What you write is saved on this device only. " : "Sample data. What you write is saved on this device only. ",
-      h("button", { class: "text", type: "button", onclick: function () { API.resetSample().then(function () { drafts = {}; route(); }); } }, "Reset sample"));
+    return h("div", { class: "sample" }, API.hasLogin ? "Comments are a trial for now: they are saved on this device only. " : "Sample data. What you write is saved on this device only. ",
+      h("button", { class: "text", type: "button", onclick: function () { API.resetSample().then(function () { drafts = {}; route(); }); } }, API.hasLogin ? "Clear my trial comments" : "Reset sample"));
   }
 
   // ---------- Lesson list ----------
   function showList(v) {
-    API.listLessons().then(function (lessons) {
+    loading();
+    API.listLessons(list.box).then(function (lessons) {
       if (v !== visit) return;
       document.title = APP;
       var grid = h("div", { class: "cards" });
       var sort = h("select", { "aria-label": "Sort", onchange: function () { list.sort = sort.value; draw(); } });
       options(sort, [["action", "Sort: Needs action first"], ["date", "Sort: CPD date"]], list.sort);
       var state = h("select", { "aria-label": "State", onchange: function () { list.state = state.value; draw(); } });
-      options(state, [["", "State: All"]].concat(STAGES.concat("Done").map(function (s) { return [s, "State: " + s]; })), list.state);
+      options(state, [["", "State: All"]].concat((me.canCreate ? ["Draft"] : []).concat(STAGES, me.canCreate ? ["Report"] : [], "Done").map(function (s) { return [s, "State: " + s]; })), list.state);
       function draw() {
         var rows = lessons.filter(function (l) { return !list.state || l.state === list.state; }).sort(function (a, b) {
+          if (a.days === null || b.days === null) return (a.days !== null) - (b.days !== null); // no CPD date yet: first
           if (list.sort === "date") return b.days - a.days;
           return needsAction(b) - needsAction(a) || (a.state === "Done") - (b.state === "Done") || Math.abs(a.days) - Math.abs(b.days);
         });
-        fill(grid, rows.length ? rows.map(card) : h("p", { class: "empty" }, "No lessons here."));
+        fill(grid, rows.length ? rows.map(card) : h("p", { class: "empty" }, lessons.length ? "No lessons here." : "No lessons yet."));
       }
       draw();
       fill(root, h("header", { class: "top" }, h("strong", { class: "brand" }, APP), h("div", { class: "row" }, h("span", { class: "prog" }, me.name),
         API.hasLogin ? h("button", { type: "button", class: "text", onclick: function () { API.logout(); drafts = {}; me = null; showLogin(); } }, "Log out") : null)), sampleBar(),
-        h("main", { class: "listpage" }, h("h1", { class: "sr" }, "Lessons"), h("div", { class: "tools" }, sort, state), grid));
+        h("main", { class: "listpage" }, h("h1", { class: "sr" }, "Lessons"), h("div", { class: "tools" }, boxPicker(), sort, state,
+          me.canCreate ? h("a", { class: "add", href: "#/new" }, "+ New lesson") : null), grid));
     }).catch(problem);
   }
+  function boxPicker() { // Admins only
+    if (boxes.length < 2) return null;
+    var s = h("select", { "aria-label": "Schools", onchange: function () { list.box = s.value; route(); } });
+    options(s, boxes.map(function (b) { return [b.id, b.name]; }), list.box);
+    return s;
+  }
+  function when(l) { return l.cpdDate ? "CPD " + day(l.cpdDate) + (l.state === "Done" ? "" : " · " + near(l.days)) : "CPD date not set"; }
   function card(l) {
-    var n = count(l.progress), act = needsAction(l), done = l.state === "Done";
-    var label = { Before: "Write comments", Discussion: "Join discussion", Reflection: act ? "Write reflection" : "Open lesson" }[l.state];
+    var n = count(l.progress), act = needsAction(l), done = l.state === "Done", draft = l.state === "Draft";
+    var label = { Before: "Write comments", Discussion: "Join discussion", Reflection: act ? "Write reflection" : "Open lesson", Draft: "Continue editing", Report: "Open lesson" }[l.state];
     var img = h("img", { src: "https://i.ytimg.com/vi/" + l.video + "/mqdefault.jpg", alt: "", loading: "lazy", onerror: function () { img.remove(); } });
     return h("article", { class: "card" + (act ? " act" : "") + (done ? " done" : "") },
-      h("div", { class: "thumb" }, img),
+      h("div", { class: "thumb" }, l.video ? img : null),
       h("div", { class: "body" },
-        h("div", { class: "when s-" + l.state }, "CPD " + day(l.cpdDate) + (done ? "" : " · " + near(l.days))),
+        h("div", { class: "when s-" + l.state }, when(l)),
         h("span", { class: "tag sub-" + l.subject }, l.subject + " · " + l.grade),
         h("h2", null, h("a", { href: link(l), class: "cover" }, l.theme)),
         h("div", { class: "who" }, l.teacher),
-        h("div", { class: "bar", "aria-hidden": "true" }, [l.progress.commented, l.progress.joined, l.progress.reflected].map(function (x) { return h("i", { class: x ? "on" : "" }); })),
-        h("div", { class: "row" }, h("span", { class: "tag s-" + l.state }, l.state), h("span", { class: "who" }, n + " / 3")),
+        draft ? null : h("div", { class: "bar", "aria-hidden": "true" }, [l.progress.commented, l.progress.joined, l.progress.reflected].map(function (x) { return h("i", { class: x ? "on" : "" }); })),
+        h("div", { class: "row" }, h("span", { class: "tag s-" + l.state }, l.state), h("span", { class: "who" }, draft ? "Only managers see this" : n + " / 3")),
         done ? null : h("a", { class: "go", href: link(l), tabindex: "-1", "aria-hidden": "true" }, label)));
   }
 
   // ---------- Lesson page ----------
   function showLesson(v, id, wanted) {
+    loading();
     Promise.all([API.getLesson(id), API.listComments(id)]).then(function (r) {
       if (v !== visit) return;
-      var lesson = r[0], stage = STAGES.filter(function (s) { return s.toLowerCase() === wanted; })[0] || (lesson.state === "Done" ? "Reflection" : lesson.state);
+      if (r[0].canManage && (wanted === "manage" || (r[0].state === "Draft" && !wanted))) return showManage(r[0]);
+      if (r[0].canManage && wanted === "edit") return showForm(v, r[0]);
+      if (!r[0].video) throw new Error("This lesson has no video yet.");
+      var lesson = r[0], stage = STAGES.filter(function (s) { return s.toLowerCase() === wanted; })[0] || (STAGES.indexOf(lesson.state) > -1 ? lesson.state : lesson.state === "Draft" ? "Before" : "Reflection");
       document.title = lesson.theme + " - " + APP;
       var prog = h("span", { class: "prog" });
       function drawProgress(l) { prog.textContent = "Your progress: " + count(l.progress) + " / 3"; }
       drawProgress(lesson);
-      var head = h("header", { class: "top lessontop" },
-        h("div", { class: "l" }, h("a", { href: "#/" }, "← Lessons"), h("strong", null, lesson.theme)),
-        h("nav", { class: "steps", "aria-label": "Stages" }, STAGES.map(function (s, i) {
-          return h("a", { href: link(lesson, s), class: s === stage ? "on" : "", "aria-current": s === stage ? "step" : null }, (i + 1) + " " + s);
-        })), prog);
+      var head = lessonHead(lesson, stage, h("div", { class: "prog" }, prog, lesson.canManage ? h("a", { class: "manage", href: link(lesson, "manage") }, "Manage") : null));
       if (stage === "Before") before(lesson, r[1], head, drawProgress);
       else fill(root, head, sampleBar(), h("main", { class: "soon" }, h("h1", null, stage), h("p", null, "This part is not ready yet."),
         h("a", { class: "go", href: link(lesson, "Before") }, "See video and comments")));
+    }).catch(problem);
+  }
+
+  function lessonHead(lesson, stage, right) {
+    return h("header", { class: "top lessontop" },
+      h("div", { class: "l" }, h("a", { href: "#/" }, "← Lessons"), h("strong", null, lesson.theme)),
+      h("nav", { class: "steps", "aria-label": "Stages" }, STAGES.map(function (s, i) {
+        return h("a", { href: link(lesson, s), class: s === stage ? "on" : "", "aria-current": s === stage ? "step" : null }, (i + 1) + " " + s);
+      })), right);
+  }
+
+  // ---------- Lesson plan files ----------
+  function planFiles(lesson) {
+    if (!lesson.files || !lesson.files.length) return h("p", { class: "aim" }, "No lesson plan yet.");
+    return h("ul", { class: "files" }, lesson.files.map(function (f) {
+      var out = h("div"), show = h("button", { type: "button", class: "text", onclick: function () {
+        show.disabled = true; show.textContent = "Loading...";
+        API.getFile(lesson.id, f.id).then(function (d) {
+          var url = URL.createObjectURL(new Blob([bytes(d.data)], { type: d.type }));
+          show.hidden = true;
+          fill(out, d.type === "application/pdf" ? h("a", { class: "go", href: url, target: "_blank", rel: "noopener" }, "Open the PDF") : h("a", { href: url, target: "_blank", rel: "noopener" }, h("img", { src: url, alt: d.name })));
+        }).catch(function (e) { show.disabled = false; show.textContent = "Show"; fill(out, h("p", { class: "msg", role: "alert" }, e.message)); });
+      } }, "Show");
+      return h("li", null, h("span", null, f.name, h("span", { class: "n" }, " · " + size(f.size))), show, out);
+    }));
+  }
+  function size(n) { return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
+  function bytes(b64) { var s = atob(b64), a = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
+  function toBase64(blob) {
+    return new Promise(function (ok, ng) {
+      var r = new FileReader();
+      r.onload = function () { ok(String(r.result).split(",")[1] || ""); }; r.onerror = function () { ng(new Error("This file could not be read.")); };
+      r.readAsDataURL(blob);
+    });
+  }
+  // Large photos are made smaller first: quicker to send, and quicker for colleagues to open.
+  function shrink(file) {
+    if (!/^image\/(jpeg|png)$/.test(file.type) || file.size < 600 * 1024) return Promise.resolve(file);
+    return new Promise(function (ok) {
+      var img = new Image(), url = URL.createObjectURL(file);
+      img.onload = function () {
+        var k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement("canvas");
+        c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+        var x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+        c.toBlob(function (b) { URL.revokeObjectURL(url); ok(b && b.size < file.size ? b : file); }, "image/jpeg", 0.85);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); ok(file); };
+      img.src = url;
+    });
+  }
+  function sendFile(id, file) {
+    return shrink(file).then(function (b) {
+      if (b.size > 5 * 1048576) throw new Error("This file is too big. The limit is 5 MB.");
+      return toBase64(b);
+    }).then(function (data) { return API.addFile(id, file.name, data); });
+  }
+
+  // ---------- Manage tab ----------
+  function showManage(lesson) {
+    document.title = "Manage - " + lesson.theme + " - " + APP;
+    var note = flash, err = h("p", { class: "err", role: "alert" }), draft = lesson.state === "Draft"; flash = "";
+    var pick = h("select", { "aria-label": "Change status", onchange: function () {
+      var to = pick.value; pick.disabled = true; err.textContent = "";
+      API.setState(lesson.id, to).then(function (l) { flash = "Status changed."; showManage(l); }, function (e) { if (e.code === "LOGIN") return problem(e); err.textContent = e.message; pick.value = ""; pick.disabled = false; });
+    } });
+    options(pick, [["", "Change", true], ["Auto", "Follow the CPD date"]].concat(STAGES.map(function (s) { return [s, s]; }), [["Done", "Done"], ["Draft", "Draft (hide from participants)"]]), "");
+    fill(root, lessonHead(lesson, "", h("div", { class: "prog" }, lesson.school)),
+      h("main", { class: "managepage" },
+        h("div", { class: "tabs", role: "tablist" }, h("a", { role: "tab", "aria-selected": "false", href: lesson.video ? link(lesson, "Before") : null }, "Overview"), h("span", { role: "tab", "aria-selected": "true" }, "Manage")),
+        note ? h("p", { class: "okmsg", role: "status" }, note) : null,
+        h("section", { class: "box" }, h("h2", null, "Lesson settings"),
+          h("p", { class: "small" }, draft ? "This is a draft. Participants cannot see it. Complete it and publish." : "Status follows the CPD date automatically. You can also change it by hand."),
+          h("div", { class: "row" }, "Status: ", h("span", { class: "tag s-" + lesson.state }, lesson.state), lesson.stateByHand ? h("span", { class: "small" }, "changed by hand") : null, draft ? null : pick), err,
+          h("p", null, when(lesson) + " · YouTube link: " + (lesson.video ? "OK" : "not set") + " · Lesson plan: " + (lesson.files.length ? lesson.files.length + (lesson.files.length > 1 ? " files" : " file") : "none")),
+          h("div", { class: "row" }, h("a", { class: "go", href: link(lesson, "edit") }, draft ? "Edit and publish" : "Edit lesson info")))));
+  }
+
+  // ---------- New lesson and editing ----------
+  function showForm(v, lesson) {
+    if (!me.canCreate) return problem(new Error("You do not have access to this."));
+    loading();
+    API.lessonForm(lesson ? lesson.id.split("-")[0] : list.box).then(function (o) {
+      if (v !== visit) return;
+      var isNew = !lesson, draft = isNew || lesson.state === "Draft", l = lesson || {}, files = isNew ? [] : lesson.files, waiting = [], preview = null, shown = "";
+      document.title = (isNew ? "New lesson" : "Edit lesson") + " - " + APP;
+      var school = lesson ? o.schools.filter(function (s) { return s.id === lesson.schoolId; })[0] : o.schools[0];
+      if (!school) return problem(new Error("Your school is not set yet. Please ask your administrator."));
+
+      function input(id, attrs) { var a = { id: id, oninput: check }; for (var k in attrs) a[k] = attrs[k]; return h("input", a); }
+      function field(el, label, need, help) { return h("div", { class: "field" }, h("label", { for: el.id }, label, need ? h("i", null, " *") : null), el, help ? h("p", { class: "small" }, help) : null); }
+      function choice(id, items, cur, change) {
+        var s = h("select", { id: id, onchange: function () { if (change) change(); check(); } });
+        if (cur && !items.some(function (x) { return x[0] === cur; })) items = items.concat([[cur, (id === "teacher" ? l.teacher : cur) || cur]]);
+        options(s, [["", "Choose", true]].concat(items), cur || ""); return s;
+      }
+      function pairs(a) { return a.map(function (x) { return [x, x]; }); }
+      function people() { return school.people.map(function (x) { return [x.id, x.name]; }); }
+
+      var theme = input("theme", { type: "text", maxlength: "120", value: l.theme || "" });
+      var teacher = choice("teacher", people(), l.teacherId);
+      var lessonDate = input("lessonDate", { type: "date", value: l.lessonDate || "" });
+      var subject = choice("subject", pairs(o.subjects), l.subject), grade = choice("grade", pairs(o.grades), l.grade);
+      var video = input("video", { type: "url", placeholder: "Paste the link here", value: l.video ? "https://youtu.be/" + l.video : "", oninput: function () { check(); showVideo(); } });
+      var cpdDate = input("cpdDate", { type: "date", value: l.cpdText || "" });
+      var aim = input("aim", { type: "text", maxlength: "300", placeholder: "What should pupils be able to do?", value: l.aim || "" });
+      var focus = input("focus", { type: "text", maxlength: "300", placeholder: "What would you like colleagues to look at?", value: l.focus || "" });
+      var schoolPick = isNew && o.schools.length > 1 ? choice("school", o.schools.map(function (s) { return [s.id, s.name]; }), school.id, function () {
+        school = o.schools.filter(function (s) { return s.id === schoolPick.value; })[0];
+        options(teacher, [["", "Choose", true]].concat(people()), "");
+      }) : null;
+
+      // Video check
+      var frame = h("div", { class: "frame" }), videoMsg = h("p", { class: "small", role: "status" }, "After pasting, the video appears here so you can check that it plays."), videoBox = h("div", { class: "preview", hidden: true }, frame);
+      function videoId() { var m = video.value.trim().match(/(?:youtu\.be\/|[?&]v=|\/embed\/|\/shorts\/|\/live\/)([\w-]{11})(?![\w-])/); return m ? m[1] : ""; }
+      function stopVideo() { if (preview) preview.destroy(); preview = null; fill(frame); }
+      function showVideo() {
+        var id = videoId(); if (id && id === shown) return;
+        stopVideo(); shown = id; videoBox.hidden = !id;
+        videoMsg.textContent = id ? "Play the video to check it." : video.value.trim() ? "This is not a YouTube link. Copy the link from YouTube again." : "After pasting, the video appears here so you can check that it plays.";
+        if (id) preview = window.CLP_PLAYER.create(frame, id, { ready: function () {}, error: function (m) { videoMsg.textContent = m; } });
+      }
+      leave = stopVideo;
+
+      // Add a person
+      var pName = h("input", { id: "pname", type: "text", maxlength: "80", autocomplete: "off" }), pMail = h("input", { id: "pmail", type: "email", maxlength: "254", autocomplete: "off", autocapitalize: "none" }), pMsg = h("p", { class: "msg", role: "alert" });
+      var pAdd = h("button", { type: "button", class: "primary", onclick: function () {
+        pMsg.textContent = "";
+        busy(pAdd, "Adding...", function () {
+          return API.addPerson({ name: pName.value, email: pMail.value, schoolId: school.id }).then(function (x) {
+            school.people.push(x); options(teacher, [["", "Choose", true]].concat(people()), x.id);
+            pName.value = pMail.value = ""; person.hidden = true; check();
+          }, function (e) { pMsg.textContent = e.message; });
+        });
+      } }, "Add");
+      var person = h("div", { class: "person", hidden: true }, h("p", { class: "small" }, "The person joins your school as a Participant and gets an email."), field(pName, "Full name, as in your school records", true), field(pMail, "Email", true), pMsg,
+        h("div", { class: "row" }, pAdd, h("button", { type: "button", class: "text", onclick: function () { person.hidden = true; } }, "Cancel")));
+
+      // Lesson plan files: sent at once for a saved lesson, after saving for a new one
+      var fileList = h("ul", { class: "files" }), fileMsg = h("p", { class: "msg", role: "alert" });
+      var pickFile = h("input", { id: "plan", type: "file", class: "sr", multiple: true, accept: "application/pdf,image/jpeg,image/png", onchange: function () {
+        var chosen = Array.prototype.slice.call(pickFile.files); pickFile.value = ""; fileMsg.textContent = "";
+        var good = chosen.filter(function (f) { return /^(application\/pdf|image\/jpeg|image\/png)$/.test(f.type); });
+        if (good.length < chosen.length) fileMsg.textContent = "Use PDF, JPEG or PNG files.";
+        if (files.length + waiting.length + good.length > 6) { fileMsg.textContent = "A lesson can have up to 6 files."; return; }
+        if (isNew) { waiting = waiting.concat(good); drawFiles(); return; }
+        if (good.length) busy(addBtn, "Sending...", function () {
+          return good.reduce(function (p, f) { return p.then(function () { return sendFile(lesson.id, f); }).then(function (a) { files = lesson.files = a; drawFiles(); }); }, Promise.resolve()).catch(function (e) { fileMsg.textContent = e.message; });
+        });
+      } });
+      var addBtn = h("button", { type: "button", class: "go", onclick: function () { pickFile.click(); } }, "Add files");
+      function drawFiles() {
+        fill(fileList, files.map(function (f) {
+          var del = h("button", { type: "button", class: "text", onclick: function () {
+            if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = "Tap again to delete"; return; }
+            busy(del, "Deleting...", function () { return API.deleteFile(lesson.id, f.id).then(function (a) { files = lesson.files = a; drawFiles(); }, function (e) { fileMsg.textContent = e.message; }); });
+          } }, "Delete");
+          return h("li", null, h("span", null, f.name, h("span", { class: "n" }, " · " + size(f.size))), del);
+        }), waiting.map(function (f) {
+          return h("li", null, h("span", null, f.name, h("span", { class: "n" }, " · will be sent when you save")), h("button", { type: "button", class: "text", onclick: function () { waiting.splice(waiting.indexOf(f), 1); drawFiles(); } }, "Remove"));
+        }));
+      }
+
+      // Saving
+      var need = h("p", { class: "need" }), err = h("p", { class: "err", role: "alert" });
+      var save = h("button", { type: "button", class: "go", onclick: function () { send(save, false); } }, draft ? "Save draft" : "Save changes");
+      var publish = draft ? h("button", { type: "button", class: "primary", onclick: function () { send(publish, true); } }, "Publish") : null;
+      function empty(a) { return a.filter(function (x) { return !x[1]; }).map(function (x) { return x[0]; }); }
+      function check() {
+        err.textContent = "";
+        var first = empty([["Theme", theme.value.trim()], ["Teacher", teacher.value], ["Lesson date", lessonDate.value], ["Subject", subject.value], ["Grade / class", grade.value]]);
+        var then = empty([["YouTube link", videoId()], ["CPD date", cpdDate.value]]);
+        need.textContent = draft ? (first.length ? "To save a draft, still needed: " + first.join(", ") : then.length ? "To publish, still needed: " + then.join(", ") : "") : first.concat(then).length ? "Still needed: " + first.concat(then).join(", ") : "";
+        save.disabled = !!(first.length || (!draft && then.length));
+        if (publish) publish.disabled = !!(first.length || then.length);
+      }
+      function send(btn, pub) {
+        err.textContent = "";
+        var data = { schoolId: school.id, theme: theme.value, teacherId: teacher.value, subject: subject.value, grade: grade.value, lessonDate: lessonDate.value, video: video.value, cpdDate: cpdDate.value, aim: aim.value, focus: focus.value };
+        busy(btn, pub ? "Publishing..." : "Saving...", function () {
+          return API.saveLesson(isNew ? "" : lesson.id, data, pub).then(function (saved) {
+            var bad = [];
+            return waiting.reduce(function (p, f) { return p.then(function () { btn.textContent = "Sending files..."; return sendFile(saved.id, f); }).catch(function (e) { bad.push(f.name + ": " + e.message); }); }, Promise.resolve()).then(function () {
+              flash = (pub ? "Published. Participants can see this lesson now." : "Saved.") + (bad.length ? " These files were not added. " + bad.join(" ") : "");
+              if (v === visit) location.hash = link(saved, "manage");
+            });
+          }, function (e) { if (e.code === "LOGIN") return problem(e); err.textContent = e.message; });
+        }).then(function () { if (v === visit) { var keep = err.textContent; check(); err.textContent = keep; } });
+      }
+
+      fill(root, h("header", { class: "top lessontop" }, h("div", { class: "l" }, h("a", { href: isNew ? "#/" : link(lesson, "manage") }, isNew ? "← Lessons" : "← Manage"), h("strong", null, isNew ? "New lesson" : lesson.theme)),
+          h("span", { class: "tag s-" + (isNew ? "Draft" : lesson.state) }, isNew ? "Draft" : lesson.state), h("div", { class: "prog" }, schoolPick ? "" : school.name)),
+        h("main", { class: "formpage" }, h("h1", null, isNew ? "New lesson" : "Edit lesson"), draft ? h("p", { class: "small" }, "Fill in the basics and save as a draft. Complete the rest before you publish.") : null,
+          h("section", { class: "box" }, h("h2", null, "Basic information"), h("p", { class: "small" }, draft ? "Needed to save a draft" : ""),
+            schoolPick ? field(schoolPick, "School", true) : null, field(theme, "Theme (lesson title)", true),
+            h("div", { class: "two" },
+              h("div", null, field(teacher, "Teacher", true), h("p", { class: "small" }, "Choose from the registered people of your school. Not in the list? ", h("button", { type: "button", class: "text", onclick: function () { person.hidden = false; pName.focus(); } }, "Add a person")), person),
+              field(lessonDate, "Lesson date", true), field(subject, "Subject", true), field(grade, "Grade / class", true))),
+          h("section", { class: "box" }, h("h2", null, "Needed to publish"), h("p", { class: "small" }, "Participants can see the lesson once these are filled in and you publish it."),
+            field(video, "YouTube link (unlisted)", true), videoMsg, videoBox,
+            h("div", { class: "two" }, field(cpdDate, "CPD date", true), h("div", { class: "field" }, h("b", null, "Evaluation criteria"), h("div", { class: "fixed" }, o.criteria), h("p", { class: "small" }, "Fixed for the pilot.")))),
+          h("section", { class: "box" }, h("h2", null, "Optional"), h("p", { class: "small" }, "Helps participants prepare"),
+            h("div", { class: "two" }, field(aim, "Aim (one line)"), field(focus, "Please look at (one line)")),
+            h("div", { class: "field" }, h("label", { for: "plan" }, "Lesson plan"), h("p", { class: "small" }, "PDF, JPEG or PNG. Up to 6 files, 5 MB each."), fileList, fileMsg, h("div", { class: "row" }, addBtn, pickFile))),
+          need, err, h("div", { class: "row" }, save, publish)));
+      drawFiles(); check(); showVideo();
     }).catch(problem);
   }
 
@@ -140,9 +355,9 @@
     var tabPlan = h("button", { type: "button", role: "tab", onclick: function () { tab(false); } }, "Lesson plan");
     var paneInfo = h("div", { role: "tabpanel" }, h("h1", null, lesson.theme),
       h("div", { class: "meta" }, h("span", { class: "tag sub-" + lesson.subject }, lesson.subject + " · " + lesson.grade), h("span", null, "Teacher: " + lesson.teacher),
-        h("span", null, "CPD: " + day(lesson.cpdDate) + " (" + near(lesson.days) + ")")),
+        h("span", null, lesson.cpdDate ? "CPD: " + day(lesson.cpdDate) + " (" + near(lesson.days) + ")" : "CPD date not set")),
       lesson.aim ? h("p", { class: "aim" }, h("b", null, "Aim: "), lesson.aim) : null);
-    var panePlan = h("div", { role: "tabpanel" }, h("p", { class: "aim" }, "No lesson plan yet."));
+    var panePlan = h("div", { role: "tabpanel" }, planFiles(lesson));
     function tab(info) {
       tabInfo.setAttribute("aria-selected", info); tabPlan.setAttribute("aria-selected", !info);
       paneInfo.hidden = !info; panePlan.hidden = info;
@@ -205,7 +420,7 @@
     var fWho = h("select", { class: "chip", "aria-label": "By person", onchange: function () { filter.person = fWho.value; drawList(); } });
 
     function reload(showId) {
-      return Promise.all([API.listComments(lesson.id), API.getLesson(lesson.id)]).then(function (r) {
+      return Promise.all([API.listComments(lesson.id), API.getLesson(lesson.id, true)]).then(function (r) {
         comments = r[0]; drawProgress(r[1]); tick(); drawList();
         var el = showId && items.querySelector('[data-id="' + showId + '"]');
         if (el) { el.classList.add("new"); items.scrollTop += el.getBoundingClientRect().top - items.getBoundingClientRect().top - 20; }
@@ -288,10 +503,10 @@
   }
   // Runs one request at a time, and shows that the app is working: the back end can take a few seconds.
   function busy(btn, text, run) {
-    var old = btn.textContent, all = root.querySelectorAll(".login button");
-    if (btn.disabled) return;
+    var old = btn.textContent, all = root.querySelectorAll("button:not(:disabled)");
+    if (btn.disabled) return Promise.resolve();
     all.forEach(function (b) { b.disabled = true; }); btn.textContent = text;
-    run().catch(function () {}).then(function () { all.forEach(function (b) { b.disabled = false; }); btn.textContent = old; });
+    return run().catch(function () {}).then(function () { all.forEach(function (b) { b.disabled = false; }); btn.textContent = old; });
   }
   function askEmail(email, message) {
     var err = h("p", { class: "err", role: "alert" }, message || ""), register = window.CLP_CONFIG.REGISTER_URL;
@@ -353,9 +568,14 @@
     var v = ++visit, m = location.hash.match(/^#\/lesson\/([^/]+)(?:\/([a-z]+))?$/), id = "";
     try { id = m ? decodeURIComponent(m[1]) : ""; } catch (e) {}
     window.scrollTo(0, 0);
-    if (id) showLesson(v, id, m[2]); else showList(v);
+    if (id) showLesson(v, id, m[2]); else if (location.hash === "#/new" && API.hasLogin) showForm(v, null); else showList(v);
   }
-  function begin(d) { waiting(""); me = d.me; criteria = d.criteria; route(); }
+  function loading() { if (API.hasLogin) fill(root, h("p", { class: "empty", role: "status" }, "Loading...")); }
+  function begin(d) {
+    waiting(""); me = d.me; criteria = d.criteria; boxes = d.boxes || [];
+    if (!boxes.some(function (b) { return b.id === list.box; })) list.box = boxes.length ? boxes[0].id : "";
+    route();
+  }
   function boot() {
     if (!API.loggedIn()) return showLogin();
     API.start().then(begin).catch(function (e) {

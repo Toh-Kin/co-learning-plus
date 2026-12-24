@@ -5,6 +5,10 @@ module.exports = function () {
   const books = {}, props = {}, cache = {}, mails = [], errors = [], logs = [], clock = { skew: 0 }, state = { quota: 1500, locked: false };
   const now = () => Date.now() + clock.skew;
   let sheetIds = 0;
+  const drive = {};
+  // Like the real sheet: a leading ' means plain text, a date text becomes a date, and "=" would be a formula.
+  const cell = v => { if (typeof v !== "string") return v; if (v[0] === "'") return v.slice(1); if (v[0] === "=") throw new Error("Formula written: " + v);
+    return /^\d{4}-\d\d-\d\d$/.test(v) ? new Date(v + "T00:00:00+02:00") : v; };
   function Sheet(name) {
     const data = [], sheetId = ++sheetIds;
     const pad = () => { const w = Math.max(0, ...data.map(r => r.length)); data.forEach(r => { while (r.length < w) r.push(""); }); };
@@ -12,11 +16,11 @@ module.exports = function () {
       name, data, getSheetId: () => sheetId, getName: () => api.name, setName: n => { api.name = n; },
       getLastRow: () => data.length, getLastColumn: () => (data[0] || []).length, getMaxRows: () => 1000,
       getDataRange: () => ({ getValues: () => { pad(); return data.length ? data.map(r => r.slice()) : [[""]]; } }),
-      appendRow: r => { data.push(r.slice()); }, deleteRow: n => { data.splice(n - 1, 1); }, setFrozenRows() {},
+      appendRow: r => { data.push(r.map(cell)); }, deleteRow: n => { data.splice(n - 1, 1); }, setFrozenRows() {},
       getRange: (r, c, nr = 1, nc = 1) => {
         const range = {
           getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => (data[r - 1 + i] || [])[c - 1 + j] ?? "")),
-          setValues: v => { v.forEach((row, i) => { data[r - 1 + i] = data[r - 1 + i] || []; row.forEach((x, j) => { data[r - 1 + i][c - 1 + j] = x; }); }); return range; },
+          setValues: v => { v.forEach((row, i) => { data[r - 1 + i] = data[r - 1 + i] || []; row.forEach((x, j) => { data[r - 1 + i][c - 1 + j] = cell(x); }); }); return range; },
           setValue: v => range.setValues([[v]]), setFontWeight: () => range, setDataValidation: () => range
         };
         if (r < 1 || c < 1) throw new Error("Bad range");
@@ -51,18 +55,21 @@ module.exports = function () {
     FormApp: { DestinationType: { SPREADSHEET: 1 }, create: () => { form.made++; return formApi; }, openById: () => formApi, createTextValidation: () => chain({}) },
     ScriptApp: { getProjectTriggers: () => triggers.map(n => ({ getHandlerFunction: () => n })), newTrigger: n => chain({ create: () => { triggers.push(n); } }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => "Kin@example.com" }) },
-    Utilities: { Charset: { UTF_8: 1 }, getUuid: () => crypto.randomUUID(), computeHmacSha256Signature: (t, k) => [...new Int8Array(crypto.createHmac("sha256", k).update(t).digest())] },
+    DriveApp: { createFolder: () => ({ getId: () => "folder1" }), getFolderById: () => ({ createFile: b => { const id = "file" + (Object.keys(drive).length + 1); return (drive[id] = { getId: () => id, getBlob: () => b, trashed: false, setTrashed(v) { this.trashed = v; } }); } }), getFileById: id => drive[id] },
+    Utilities: { formatDate: (d, z, f) => new Intl.DateTimeFormat("en-CA", { timeZone: z }).format(d), newBlob: (b, type, name) => ({ getBytes: () => b, type, name }),
+      base64Encode: b => Buffer.from(b).toString("base64"), base64Decode: t => { if (!/^[A-Za-z0-9+/]*=*$/.test(t)) throw new Error("bad"); return [...new Int8Array(Buffer.from(t, "base64"))]; }, Charset: { UTF_8: 1 }, getUuid: () => crypto.randomUUID(), computeHmacSha256Signature: (t, k) => [...new Int8Array(crypto.createHmac("sha256", k).update(t).digest())] },
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: t => ({ text: t, setMimeType() { return this; } }) }
   };
   vm.createContext(g);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../apps-script/Code.gs"), "utf8"), g);
   return {
-    g, form, triggers, mails, errors, logs, clock, state, props,
+    g, form, triggers, drive, mails, errors, logs, clock, state, props,
     sheet: n => books[props.ADMIN_SHEET_ID].getSheetByName(n),
-    raw: text => { g.book_ = null; return JSON.parse(g.doPost({ postData: { contents: text } }).text); },
+    boxSheet(box, n) { const b = this.sheet("Boxes").data.find(r => r[0] === box); return books[b[2]].getSheetByName(n); },
+    raw: text => { g.reset_(); return JSON.parse(g.doPost({ postData: { contents: text } }).text); },
     call(action, params, token) { return this.raw(JSON.stringify({ action, params, token })); },
-    submit(answers) { this.g.book_ = null; this.g.onRegister({ response: { getItemResponses: () => Object.keys(answers).map(k => ({ getItem: () => ({ getTitle: () => k }), getResponse: () => answers[k] })) } }); },
-    edit(sheet, by) { this.g.book_ = null; this.g.onAdminEdit({ range: { getSheet: () => this.sheet(sheet) }, user: { getEmail: () => by } }); },
+    submit(answers) { this.g.reset_(); this.g.onRegister({ response: { getItemResponses: () => Object.keys(answers).map(k => ({ getItem: () => ({ getTitle: () => k }), getResponse: () => answers[k] })) } }); },
+    edit(sheet, by) { this.g.reset_(); this.g.onAdminEdit({ range: { getSheet: () => this.sheet(sheet) }, user: { getEmail: () => by } }); },
     addSamples() {
       this.sheet("Schools").appendRow(["S1", "Sample TTC", "TTC", "BOX1", "Active"]);
       this.sheet("Schools").appendRow(["S2", "Sample DS", "DS", "BOX1", "Active"]);

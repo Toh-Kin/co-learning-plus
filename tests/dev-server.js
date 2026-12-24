@@ -1,7 +1,7 @@
 // The app with a pretend back end, for trying the login on this computer. No email is sent: codes are printed here.
 // Run: node tests/dev-server.js   then open http://127.0.0.1:8124 (users: see addSamples in fake-google.js)
 const http = require("http"), fs = require("fs"), path = require("path"), f = require("./fake-google")();
-f.g.setup(); f.addSamples();
+f.g.setup(); f.addSamples(); f.g.reset_(); f.g.setup();
 const root = path.join(__dirname, ".."), types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 http.createServer((q, r) => {
   const url = decodeURIComponent(q.url.split("?")[0]);

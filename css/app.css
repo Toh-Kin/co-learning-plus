@@ -104,6 +104,31 @@ textarea{width:100%;border:1px solid var(--line2);border-radius:8px;padding:8px 
 .at{font-size:13px;color:var(--sub);margin-left:auto}
 .pause{font-size:13px;color:var(--sub);display:flex;gap:7px;align-items:center}
 .msg{color:var(--red);font-size:13px}.msg:empty{display:none}
+/* new lesson, editing and Manage */
+.add{margin-left:auto;background:var(--ink);color:#fff;border-radius:8px;padding:9px 16px}
+.manage{margin-left:14px;text-decoration:underline;text-underline-offset:2px;color:var(--ink)}
+.tag.s-Draft,.tag.s-Report{background:var(--grey-bg);color:#55554f}
+.formpage,.managepage{max-width:1000px;margin:auto;padding:20px 24px 60px;display:flex;flex-direction:column;gap:16px}
+.formpage h1{font-size:22px}
+.managepage .tabs{margin-top:0}.managepage .tabs>*{padding:10px 0;color:var(--sub);border-bottom:2px solid transparent;margin-bottom:-1px}.managepage .tabs>[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink)}
+.box{border:1px solid var(--line);border-radius:12px;padding:18px 20px;display:flex;flex-direction:column;gap:12px}
+.box h2{font-size:16px}.box h2+.small{margin-top:-8px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px 20px;align-items:start}
+.field{display:flex;flex-direction:column;gap:5px;min-width:0}
+.field label,.field b{font-size:14px;font-weight:600}.field i{font-style:normal;color:var(--red)}
+.field input:not(.sr),.field select{font:inherit;font-size:16px;width:100%;min-height:44px;border:1px solid var(--line2);border-radius:8px;padding:9px 11px;background:#fff;color:inherit}
+.fixed{border:1px solid var(--line);border-radius:8px;padding:11px;background:#f6f6f3;color:var(--sub)}
+.box .text{padding:2px}
+.person{border:1px solid var(--line2);border-radius:10px;padding:12px;margin-top:8px;display:flex;flex-direction:column;gap:10px}
+.preview{max-width:480px;border-radius:8px;overflow:hidden}
+.files{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}.files:empty{display:none}
+.files li{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;font-size:14px;overflow-wrap:anywhere}
+.files li>div{flex-basis:100%}.files img{max-width:100%;border:1px solid var(--line);border-radius:6px}.files .go{display:inline-block}
+.files .sure{color:var(--red)}
+.need{color:var(--amber);font-size:14px}.need:empty{display:none}
+.okmsg{background:var(--green-bg);color:var(--green);border-radius:10px;padding:10px 12px;font-size:14px}
+button.go{background:#fff}
+.formpage .primary{padding:10px 22px}
 /* login */
 .login{max-width:380px;margin:auto;padding:min(12vh,90px) 20px 40px;display:flex;flex-direction:column;gap:14px}
 .login h1{font-size:22px}.login b{overflow-wrap:anywhere}
@@ -127,6 +152,8 @@ textarea{width:100%;border:1px solid var(--line2);border-radius:8px;padding:8px 
  .lessontop>.prog{flex:1;font-size:12px}
  .steps{gap:5px;font-size:13px}.steps a{padding:6px 9px}
  .sample{padding:5px 14px}
+ .formpage,.managepage{padding:14px 14px 40px}.two{grid-template-columns:1fr}.box{padding:14px}
+ .add{margin-left:0}
  .listpage{padding:14px 14px 32px}
  .lesson{display:flex;flex-direction:column;gap:12px;padding-bottom:32px}
  .left,.side,.info{display:contents}

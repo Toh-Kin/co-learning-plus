@@ -1,6 +1,6 @@
 // All reading and writing goes through this file.
-// Login and criteria come from the Google Apps Script web app when API_URL is set in config.js.
-// Lessons and comments are still sample data kept on this device (real lessons: M4, real comments: M5).
+// Login, criteria and lessons come from the Google Apps Script web app when API_URL is set in config.js.
+// Comments are still kept on this device only (real comments: M5).
 window.CLP_API = (function () {
   "use strict";
   var URL = window.CLP_CONFIG.API_URL, TOKEN = "clp-token", token = null;
@@ -21,6 +21,16 @@ window.CLP_API = (function () {
         if (r.code === "LOGIN") keep(null);
         var e = new Error(r.message); e.code = r.code; throw e;
       }, function (e) { clearTimeout(timer); throw e; });
+  }
+  var seen = {}; // lessons already received, by ID
+  function realLesson(l) {
+    var p = l.cpdDate ? l.cpdDate.split("-") : null;
+    l.cpdText = l.cpdDate; l.cpdDate = p ? new Date(+p[0], +p[1] - 1, +p[2], 12) : null;
+    seen[l.id] = l; return progress(l);
+  }
+  function progress(l) {
+    l.progress = { commented: db.comments.some(function (c) { return c.lesson === l.id && c.author === S.me && !c.deleted; }), joined: false, reflected: false };
+    return l;
   }
   function started(d) { S.users[S.me] = d.me.name; return d; } // the sample comments marked "you" get the real name
 
@@ -72,8 +82,20 @@ window.CLP_API = (function () {
     start: function () {
       return URL ? call("start").then(started) : done({ me: { id: S.me, name: S.users[S.me], role: "Participant" }, criteria: S.criteria });
     },
-    listLessons: function () { return done(S.lessons.map(lessonView)); },
-    getLesson: function (id) { var l = findLesson(id); return l ? done(lessonView(l)) : fail("This lesson was not found."); },
+    listLessons: function (boxId) {
+      return URL ? call("listLessons", { boxId: boxId }).then(function (a) { return a.map(realLesson); }) : done(S.lessons.map(lessonView));
+    },
+    lessonForm: function (boxId) { return call("lessonForm", { boxId: boxId }); },
+    saveLesson: function (id, lesson, publish) { return call("saveLesson", { id: id || undefined, lesson: lesson, publish: !!publish }).then(realLesson); },
+    setState: function (id, state) { return call("setState", { id: id, state: state }).then(realLesson); },
+    addPerson: function (v) { return call("addPerson", v); },
+    addFile: function (id, name, data) { return call("addFile", { id: id, name: name, data: data }); },
+    deleteFile: function (id, fileId) { return call("deleteFile", { id: id, fileId: fileId }); },
+    getFile: function (id, fileId) { return call("getFile", { id: id, fileId: fileId }); },
+    // again: only the progress may have changed, so the lesson is not asked for a second time
+    getLesson: function (id, again) {
+      if (URL) return again && seen[id] ? done(progress(seen[id])) : call("getLesson", { id: id }).then(realLesson);
+      var l = findLesson(id); return l ? done(lessonView(l)) : fail("This lesson was not found."); },
     listComments: function (lessonId) {
       return done(db.comments.filter(function (c) { return c.lesson === lessonId && (!c.deleted || c.replies.length); })
         .sort(function (a, b) { return a.sec - b.sec; }).map(commentView));
