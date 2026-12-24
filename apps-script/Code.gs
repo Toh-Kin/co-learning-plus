@@ -1086,8 +1086,9 @@ function backup() {
       book_(x[0]).getSheets().forEach(function (s) { if (s.getName() !== "Sessions") s.copyTo(copy).setName(s.getName()); }); // logins are not needed
       copy.deleteSheet(empty);
       files++;
+      console.log("Copied: " + x[1]);
     });
-  } catch (e) { folder.setTrashed(true); throw e; } // Google tells the owner by email; the older copies stay
+  } catch (e) { console.error("Backup stopped after " + files + " files: " + e.message); folder.setTrashed(true); throw e; } // Google tells the owner by email; the older copies stay
   // Only folders that this function made are removed, and only after a new copy is complete.
   var made = JSON.parse(props.getProperty("BACKUPS") || "[]"), old = made.filter(function (b) { return b.day === day; });
   made = made.filter(function (b) { return b.day !== day; }).concat({ day: day, id: folder.getId() });
