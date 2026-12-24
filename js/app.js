@@ -220,7 +220,8 @@
     }
     var present = h("a", { class: "primary present-link", href: link(lesson, "present") }, "Present (project on screen)");
     var asked = questionBox(lesson, function () { return talk; }, drawGroups); drawGroups(talk);
-    leave = followDiscussion(lesson, function (d) { drawGroups(d); asked.update(); });
+    var people = draft ? null : participantBox(lesson), stop = followDiscussion(lesson, function (d) { drawGroups(d); asked.update(); });
+    leave = function () { stop(); if (people) people.stop(); };
     var page = h("main", { class: "managepage" },
         h("div", { class: "tabs", role: "tablist" }, h("a", { role: "tab", "aria-selected": "false", href: lesson.video ? link(lesson, "Before") : null }, "Overview"), h("span", { role: "tab", "aria-selected": "true" }, "Manage")),
         note ? h("p", { class: "okmsg", role: "status" }, note) : null,
@@ -228,10 +229,71 @@
           h("p", { class: "small" }, draft ? "This is a draft. Participants cannot see it. Complete it and publish." : "Status follows the CPD date automatically. You can also change it by hand."),
           h("div", { class: "row" }, "Status: ", h("span", { class: "tag s-" + lesson.state }, lesson.state), lesson.stateByHand ? h("span", { class: "small" }, "changed by hand") : null, draft ? null : pick), err,
           h("p", null, when(lesson) + " · YouTube link: " + (lesson.video ? "OK" : "not set") + " · Lesson plan: " + (lesson.files.length ? lesson.files.length + (lesson.files.length > 1 ? " files" : " file") : "none")),
-          h("div", { class: "row" }, h("a", { class: "go", href: link(lesson, "edit") }, draft ? "Edit and publish" : "Edit lesson info"))) : null, asked.el),
+          h("div", { class: "row" }, h("a", { class: "go", href: link(lesson, "edit") }, draft ? "Edit and publish" : "Edit lesson info"))) : null, asked.el, people ? people.el : null),
         h("div", null, h("section", { class: "box" }, h("h2", null, "Group answers (Discussion)"), h("p", { class: "small" }, "All groups. New answers appear by themselves."), groups, h("div", { class: "row" }, present)),
-          me.canCreate ? h("section", { class: "box" }, h("h2", null, "Reflections"), reflectionList(lesson)) : null)));
+          me.canCreate ? h("section", { class: "box" }, h("h2", null, "Reflections"), reflectionList(lesson)) : null, lesson.canManage && !draft ? exportBox(lesson) : null)));
     fill(root, lessonHead(lesson, "", h("div", { class: "prog" }, lesson.school)), page);
+  }
+  // Who has commented, joined and reflected. Looks again every 30 seconds while the page is on the screen.
+  function participantBox(lesson) {
+    var data = null, school = "", gone = false, busyId = "", loading = false;
+    var sum = h("p", { class: "small", role: "status" }, "Loading..."), err = h("p", { class: "msg", role: "alert" }), table = h("div", { class: "scroll" });
+    var pick = h("select", { "aria-label": "School", hidden: true, onchange: function () { school = pick.value; draw(); } });
+    var again = h("button", { type: "button", class: "text", onclick: load }, "Refresh");
+    function show(d) { if (gone) return; data = d; err.textContent = ""; draw(); }
+    function failed(x) { if (gone) return; if (x.code === "LOGIN") return problem(x); err.textContent = x.message; if (!data) sum.textContent = ""; }
+    function load() {
+      if (loading || busyId) return; loading = true; again.textContent = "Loading...";
+      API.listParticipants(lesson.id).then(function (d) { if (!busyId) show(d); }).catch(failed).then(function () { loading = false; again.textContent = "Refresh"; });
+    }
+    function mark(p, joined) {
+      if (busyId) return; busyId = p.id; draw();
+      API.markJoined(lesson.id, p.id, joined).then(function (d) { busyId = ""; show(d); }, function (x) { busyId = ""; draw(); failed(x); });
+    }
+    function draw() {
+      var schools = data.people.map(function (p) { return p.school; }).filter(function (s, i, a) { return a.indexOf(s) === i; }).sort();
+      pick.hidden = schools.length < 2; if (document.activeElement !== pick) options(pick, [["", "All schools"]].concat(schools.map(function (s) { return [s, s]; })), school);
+      var rows = data.people.filter(function (p) { return !school || p.school === school; });
+      function n(test) { return rows.filter(test).length + " / " + rows.length; }
+      sum.textContent = "Commented " + n(function (p) { return p.comments; }) + "  ·  Joined " + n(function (p) { return p.joined; }) + "  ·  Reflected " + n(function (p) { return p.reflected; });
+      fill(table, rows.length ? h("table", null, h("thead", null, h("tr", null, ["Name", "Comments", "Joined", "Reflection"].map(function (x) { return h("th", { scope: "col" }, x); }))),
+        h("tbody", null, rows.map(function (p) {
+          function button(text, to) { return h("button", { type: "button", class: "text", disabled: !!busyId, "aria-label": text + ": " + p.name, onclick: function () { mark(p, to); } }, busyId === p.id ? "Saving..." : text); }
+          return h("tr", null, h("th", { scope: "row" }, p.name, schools.length > 1 && !school ? h("span", { class: "n" }, p.school) : null), h("td", { class: p.comments ? "yes" : "no" }, p.comments),
+            h("td", null, p.joined ? [h("span", { class: "yes" }, "✓"), p.group ? h("span", { class: "n" }, " Group " + p.group) : null, p.marked && data.open ? [" ", button("Undo", false)] : null] : data.open ? button("Mark as joined", true) : h("span", { class: "no" }, "—")),
+            h("td", null, p.reflected ? h("span", { class: "yes" }, "✓") : h("span", { class: "no" }, "—")));
+        }))) : h("p", { class: "small" }, "No participants yet."));
+    }
+    var timer = setInterval(function () { if (!document.hidden) load(); }, 30000); load();
+    return { el: h("section", { class: "box" }, h("div", { class: "listtop" }, h("h2", null, "Participants"), again), sum, pick, err, table), stop: function () { gone = true; clearInterval(timer); } };
+  }
+
+  // ---------- Data files (CSV) ----------
+  function csv(d) {
+    return "\ufeff" + [d.head].concat(d.rows).map(function (r) { // the first mark tells Excel that names may have accents
+      return r.map(function (v) {
+        var t = String(v === null || v === undefined ? "" : v);
+        if (typeof v === "string" && /^[=+\-@\t\r]/.test(t)) t = "'" + t; // Excel must not run a text as a formula
+        return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+      }).join(",");
+    }).join("\r\n") + "\r\n";
+  }
+  function exportBox(lesson) {
+    var msg = h("p", { class: "small", role: "status" });
+    function button(kind, text) {
+      var b = h("button", { type: "button", class: "go", onclick: function () {
+        if (b.disabled) return; b.disabled = true; b.textContent = "Preparing..."; msg.textContent = "";
+        API.exportData(lesson.id, kind).then(function (d) {
+          if (!d.rows.length) { msg.textContent = "There is no data in this file yet."; return; }
+          var url = URL.createObjectURL(new Blob([csv(d)], { type: "text/csv;charset=utf-8" })), name = (lesson.theme.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "lesson") + "-" + kind + ".csv";
+          var a = h("a", { href: url, download: name }); document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+          msg.textContent = "Saved: " + name + " (" + d.rows.length + (d.rows.length === 1 ? " row)" : " rows)");
+        }).catch(function (x) { if (x.code === "LOGIN") return problem(x); msg.textContent = x.message; }).then(function () { b.disabled = false; b.textContent = text; });
+      } }, text);
+      return b;
+    }
+    return h("section", { class: "box" }, h("h2", null, "Export (CSV)"), h("p", { class: "small" }, "You can open these files in Excel or Google Sheets. They include people's names, so share them with care." + (me.role === "School Admin" ? " Reflections are from your school only." : "")),
+      h("div", { class: "row" }, button("participants", "Participants"), button("comments", "Comments"), button("answers", "Group answers"), button("reflections", "Reflections")), msg);
   }
   function questionBox(lesson, talk, saved) {
     var body = h("div", { class: "stackin" }), editing = false;

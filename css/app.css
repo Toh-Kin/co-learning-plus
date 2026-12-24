@@ -179,6 +179,9 @@ fieldset{border:0;padding:0;margin:0}legend{font-size:14px;font-weight:600;paddi
 .pcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,30vw + 80px),1fr));gap:1.6vw;align-items:start}
 .pcard{text-align:left;border:2px solid var(--line2);border-radius:14px;padding:1em 1.1em;font-size:clamp(18px,1.9vw,38px);line-height:1.35;overflow-wrap:anywhere;white-space:pre-wrap}.pcard b{display:block;color:var(--blue);margin-bottom:.3em}
 .single .pcard{font-size:clamp(20px,2.7vw,52px)}.pnone{font-size:clamp(18px,2vw,40px);color:var(--sub)}.phint{color:var(--sub)}
+/* participants */
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:8px 8px 8px 0;border-bottom:1px solid var(--line);font-weight:400;vertical-align:middle}
+thead th{color:var(--sub);font-weight:600;font-size:13px}tbody th{overflow-wrap:anywhere}tbody th .n{display:block}.yes{color:var(--green);font-weight:600}.no{color:#85857f}td .text{font-size:13px;text-align:left}
 /* login */
 .login{max-width:380px;margin:auto;padding:min(12vh,90px) 20px 40px;display:flex;flex-direction:column;gap:14px}
 .login h1{font-size:22px}.login b{overflow-wrap:anywhere}

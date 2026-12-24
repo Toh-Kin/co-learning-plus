@@ -31,7 +31,7 @@ var BOX_SHEETS = {
   Reactions: ["lesson_id", "comment_id", "user", "created_at", "removed"],
   GuidingQuestions: ["lesson_id", "gq_id", "no", "text", "created_by", "created_at", "updated_by", "updated_at", "deleted"],
   GQResponses: ["lesson_id", "gq_id", "group_no", "text", "rev", "answerer", "created_at", "updated_at"], // one row for each group and question
-  Attendance: ["lesson_id", "user", "group_no", "joined_at", "created_at"],
+  Attendance: ["lesson_id", "user", "group_no", "joined_at", "created_at", "marked_by"], // marked_by: who marked the person as joined, when it was not the person
   Reflections: ["lesson_id", "user", "learned", "will_try", "work_on", "rating", "rating_question", "other", "criteria_set", "criteria_version", "created_at", "updated_at"]
 };
 var FIRST_SETTINGS = [
@@ -68,6 +68,9 @@ var ACTIONS = {
   setAttendance: { role: "Participant", run: setAttendance_ },
   saveAnswer: { role: "Participant", run: saveAnswer_ },
   saveQuestions: { role: "Ambassador", run: saveQuestions_ },
+  listParticipants: { role: "Ambassador", run: function (p, user) { return participants_(findGuided_(user, p.id)); } },
+  markJoined: { role: "Ambassador", run: markJoined_ },
+  exportData: { role: "School Admin", run: exportData_ },
   saveReflection: { role: "Participant", run: saveReflection_ },
   listReflections: { role: "School Admin", run: listReflections_ },
   lessonForm: { role: "School Admin", run: lessonForm_ },
@@ -566,7 +569,7 @@ function setAttendance_(p, user) {
     if (typeof p.group !== "number" || p.group % 1 || p.group < 1 || p.group > GROUPS) fail_("BAD_INPUT", "Choose a group.");
     v.group_no = p.group;
   }
-  if (p.joined !== undefined) v.joined_at = p.joined ? new Date() : "";
+  if (p.joined !== undefined) { v.joined_at = p.joined ? new Date() : ""; v.marked_by = ""; }
   if (me.rows.length) me.rows.forEach(function (r) { update_(sheet, r, v); });
   else { v.lesson_id = l.lesson_id; v.user = user.user_id; v.created_at = new Date(); append_(sheet, v); }
   SpreadsheetApp.flush();
@@ -646,15 +649,93 @@ function saveReflection_(p, user) {
   SpreadsheetApp.flush();
   return reflection_(l, user);
 }
-function listReflections_(p, user) {
-  var l = findLesson_(user, p.id), all = atLeast_(user, "Admin"), people = {}, seen = {}, school = String(user.school_id);
+function reflectionsFor_(l, user) { // the rows this School Admin or Admin may read
+  var all = atLeast_(user, "Admin"), people = {}, seen = {}, school = String(user.school_id);
   rows_("Users").forEach(function (u) { people[u.user_id] = u; });
   return rows_(l.box + "/Reflections").filter(function (r) {
     var u = people[r.user];
     if (r.lesson_id !== l.lesson_id || seen[r.user] || !(all || (u && school !== "" && String(u.school_id) === school))) return false;
     return seen[r.user] = true;
-  }).map(function (r) { var v = reflectionView_(r); v.name = people[r.user] ? String(people[r.user].name) : "Unknown"; return v; })
+  });
+}
+function listReflections_(p, user) {
+  var names = {};
+  rows_("Users").forEach(function (u) { names[u.user_id] = String(u.name); });
+  return reflectionsFor_(findLesson_(user, p.id), user).map(function (r) { var v = reflectionView_(r); v.name = names[r.user] || "Unknown"; return v; })
     .sort(function (a, b) { return a.name < b.name ? -1 : 1; });
+}
+
+// ---------- Progress of the participants, and data files. For the people who run the lesson. ----------
+function findGuided_(user, id) {
+  var l = findLesson_(user, id);
+  if (!canGuide_(user, l)) fail_("NO_ACCESS", "You can only change the lessons of your school.");
+  return l;
+}
+// Everybody of the area (the TTC and its demonstration school). Only whether a reflection was written, never its text.
+function participants_(l) {
+  var schools = {}, by = {};
+  rows_("Schools").forEach(function (s) { if (s.school_id !== "" && String(s.box_id) === l.box) schools[s.school_id] = String(s.name); });
+  rows_("Users").forEach(function (u) {
+    if (u.user_id !== "" && schools[u.school_id]) by[u.user_id] = { id: String(u.user_id), name: String(u.name), school: schools[u.school_id], active: isActive_(u), comments: 0, joined: false, marked: false, group: 0, reflected: false };
+  });
+  function each(sheet, key, run) { rows_(l.box + "/" + sheet).forEach(function (r) { var p = r.lesson_id === l.lesson_id && by[r[key]]; if (p) run(p, r); }); }
+  each("Comments", "author", function (p, r) { if (!isOff_(r.deleted)) p.comments++; });
+  each("Attendance", "user", function (p, r) { p.group = Number(r.group_no) || p.group; if (r.joined_at !== "") { p.joined = true; p.marked = p.marked || r.marked_by !== ""; } });
+  each("Reflections", "user", function (p) { p.reflected = true; });
+  return { open: isOpen_(l), people: Object.keys(by).map(function (k) { return by[k]; }).filter(function (p) { return p.active || p.comments || p.joined || p.reflected; })
+    .sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; }) };
+}
+function markJoined_(p, user) {
+  var l = findGuided_(user, p.id), sheet = l.box + "/Attendance", person = participants_(l).people.filter(function (x) { return x.id === p.userId; })[0];
+  requireOpen_(l);
+  if (!person) fail_("NOT_FOUND", "This person was not found.");
+  if (!p.joined && person.joined && !person.marked) fail_("BAD_INPUT", "This person joined by themselves. Only they can undo it.");
+  if (!!p.joined !== person.joined) {
+    var v = { joined_at: p.joined ? new Date() : "", marked_by: p.joined ? user.user_id : "" }, rows = myAttendance_(l, { user_id: person.id }).rows;
+    if (rows.length) rows.forEach(function (r) { update_(sheet, r, v); });
+    else { v.lesson_id = l.lesson_id; v.user = person.id; v.created_at = new Date(); append_(sheet, v); }
+    SpreadsheetApp.flush();
+  }
+  return participants_(l);
+}
+// Rows for a CSV file. Names, but never emails.
+function exportData_(p, user) {
+  var l = findLesson_(user, p.id, true), people = {}, schools = {}, criteria = {}, rows, head;
+  rows_("Users").forEach(function (u) { people[u.user_id] = u; });
+  rows_("Schools").forEach(function (s) { schools[s.school_id] = String(s.name); });
+  rows_("Criteria").filter(isActive_).forEach(function (c) { criteria[c.no] = String(c.short_name); });
+  function name(id) { return people[id] ? String(people[id].name) : "Unknown"; }
+  function school(id) { return people[id] && schools[people[id].school_id] || ""; }
+  function time(v) { return v ? Utilities.formatDate(new Date(v), TIME_ZONE, "yyyy-MM-dd HH:mm") : ""; }
+  function clock(s) { s = Number(s) || 0; var r = s % 60; return Math.floor(s / 60) + ":" + (r < 10 ? "0" : "") + r; }
+  function here(sheet) { return rows_(l.box + "/" + sheet).filter(function (r) { return r.lesson_id === l.lesson_id; }); }
+  if (p.kind === "participants") {
+    head = ["Name", "School", "Comments", "Joined", "Group", "Reflection"];
+    rows = participants_(l).people.map(function (x) { return [x.name, x.school, x.comments, x.joined ? "Yes" : "No", x.group || "", x.reflected ? "Yes" : "No"]; });
+  } else if (p.kind === "comments") {
+    head = ["Kind", "Time in video", "Type", "Criterion", "Criterion name", "Text", "Name", "School", "Likes", "Date"]; rows = [];
+    var replies = here("Replies"), full = {};
+    here("Comments").forEach(function (c) { full[c.comment_id] = c; });
+    comments_(l, user).forEach(function (c) {
+      var r = full[c.id];
+      if (!c.deleted) rows.push(["Comment", clock(c.sec), c.type, c.criterion, criteria[c.criterion] || "", c.text, name(r.author), school(r.author), c.likes, time(r.created_at)]);
+      replies.filter(function (x) { return x.parent_comment_id === c.id && !isOff_(x.deleted); }).forEach(function (x) {
+        rows.push(["Reply", clock(c.sec), "", "", "", String(x.text), name(x.author), school(x.author), "", time(x.created_at)]);
+      });
+    });
+  } else if (p.kind === "answers") {
+    head = ["Question no.", "Guiding Question", "Group", "Answer", "Written by", "Date"]; rows = [];
+    questions_(l).forEach(function (q, i) {
+      answers_(l).filter(function (a) { return a.gq_id === q.gq_id; }).sort(function (a, b) { return a.group_no - b.group_no; })
+        .forEach(function (a) { rows.push([i + 1, String(q.text), Number(a.group_no), String(a.text), name(a.answerer), time(a.updated_at)]); });
+    });
+  } else if (p.kind === "reflections") {
+    head = ["Name", "School", "What I learned", "What I will try", "Wants to work on", "Rating (1-5)", "Rating sentence", "Questions or other comments", "Date"];
+    rows = reflectionsFor_(l, user).map(function (r) {
+      return [name(r.user), school(r.user), String(r.learned), String(r.will_try), String(r.work_on).split(",").filter(Boolean).map(function (n) { return n + " " + (criteria[n] || ""); }).join(", "), Number(r.rating), String(r.rating_question), String(r.other), time(r.updated_at)];
+    });
+  } else fail_("BAD_INPUT", "Choose a file.");
+  return { head: head, rows: rows };
 }
 
 // ---------- Registration (Google Form). The form does not prove who owns an email: the login code does. ----------

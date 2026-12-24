@@ -166,6 +166,9 @@ window.CLP_API = (function () {
         return d;
       });
     },
+    listParticipants: function (lessonId) { return call("listParticipants", { id: lessonId }); },
+    markJoined: function (lessonId, userId, joined) { return call("markJoined", { id: lessonId, userId: userId, joined: joined }); },
+    exportData: function (lessonId, kind) { return call("exportData", { id: lessonId, kind: kind }); }, // { head, rows }
     listReflections: function (lessonId) { return call("listReflections", { id: lessonId }); }, // never kept on the device
     saveQuestions: function (lessonId, questions, known) { return call("saveQuestions", { id: lessonId, questions: questions, known: known }).then(function (d) { return talked(lessonId, d); }); },
     addComment: function (lessonId, v) { // v.key: the same for every try, so that a comment is never saved twice
