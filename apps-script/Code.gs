@@ -23,7 +23,7 @@ var SHEETS = {
 // Each box has its own spreadsheet with these sheets. In the code they are called "RUB/Lessons" and so on.
 var BOX_SHEETS = {
   Lessons: ["lesson_id", "school_id", "theme", "teacher_id", "subject", "grade_class", "lesson_date", "youtube_id", "cpd_date", "criteria_set", "criteria_version",
-    "aim", "focus_point", "state", "state_on", "created_by", "created_at", "updated_by", "updated_at", "teacher_name"], // teacher_name: typed by hand, for a teacher with no account
+    "aim", "focus_point", "state", "state_on", "created_by", "created_at", "updated_by", "updated_at", "teacher_name", "video_ok_by", "video_ok_at"], // teacher_name: typed by hand, for a teacher with no account. video_ok: who confirmed the permission to show the video
   LessonFiles: ["file_id", "lesson_id", "drive_id", "name", "type", "size", "added_by", "added_at"],
   // Rows of these three are never removed: many people write at the same time, so row numbers must not move.
   Comments: ["lesson_id", "comment_id", "video_time", "criterion_no", "polarity", "text", "author", "created_at", "edited_at", "deleted", "criteria_set", "criteria_version"],
@@ -44,6 +44,8 @@ var FIRST_SETTINGS = [
   ["rating_high", "Very much", "Reflection: what 5 means"],
   ["report_prompt", "You are helping a school write a short report on a teacher CPD session. Use ONLY the data below. Do not invent facts. Write in simple English.", "Report: the first sentences of the text for the AI"]
 ];
+var KEEP_BACKUPS = 14; // days
+var FORM_NOTE = "Register once. We use your email only for login and contact.", FORM_NOTICE = FORM_NOTE + "\n\nWhat you write in the app can be read by teachers in your group of schools and by the project team. Your reflections can be read by your School Admin and the project team, and the CPD report may use them without your name. Please do not write pupils' names.";
 var MAX_FILES = 6, MAX_FILE_MB = 5, MAX_QUESTIONS = 5, GROUPS = 10;
 
 // ---------- What the screens can ask for. "role" is the lowest role allowed; no "role" means before login. ----------
@@ -272,7 +274,7 @@ function lessonView_(l, user, full) {
     days: cpd ? dayNumber_(cpd) - dayNumber_(today_()) : null, state: state === "Report" && !manage ? "Done" : state, canManage: manage, canGuide: canGuide_(user, l),
     progress: { commented: rows_(l.box + "/Comments").some(function (c) { return c.lesson_id === l.lesson_id && isMine_(c, user) && !isOff_(c.deleted); }), joined: myAttendance_(l, user).joined, reflected: myReflections_(l, user).length > 0 }
   };
-  if (manage) { v.schoolId = String(l.school_id); v.teacherId = String(l.teacher_id); v.teacherName = String(l.teacher_name || ""); v.stateByHand = ["Before", "Discussion", "Reflection"].indexOf(l.state) > -1 && l.state === state; }
+  if (manage) { v.videoOk = String(l.video_ok_by || "") !== ""; v.schoolId = String(l.school_id); v.teacherId = String(l.teacher_id); v.teacherName = String(l.teacher_name || ""); v.stateByHand = ["Before", "Discussion", "Reflection"].indexOf(l.state) > -1 && l.state === state; }
   if (full) v.files = rows_(l.box + "/LessonFiles").filter(function (f) { return f.lesson_id === l.lesson_id; })
     .map(function (f) { return { id: f.file_id, name: String(f.name), type: f.type, size: Number(f.size) }; });
   return v;
@@ -347,7 +349,10 @@ function saveLesson_(p, user) {
       if (!c) missing.push("Evaluation criteria");
       if (missing.length) fail_("MISSING", "To publish, please fill in: " + missing.join(", ") + ".");
     }
-    var now = new Date();
+    var now = new Date(), sameVideo = old && String(old.youtube_id) === v.youtube_id;
+    if (f.videoOk !== true && (open ? !sameVideo : p.publish)) fail_("MISSING", "Please confirm that you have permission to show this video.");
+    if (f.videoOk === true && v.youtube_id) { if (!sameVideo || !old.video_ok_by) { v.video_ok_by = user.user_id; v.video_ok_at = now; } }
+    else if (!sameVideo) { v.video_ok_by = ""; v.video_ok_at = ""; }
     ["theme", "teacher_id", "teacher_name", "subject", "grade_class", "lesson_date", "youtube_id", "cpd_date", "aim", "focus_point"].forEach(function (k) { v[k] = plain_(v[k]); });
     v.updated_by = user.user_id; v.updated_at = now;
     if (!old) {
@@ -1025,6 +1030,7 @@ function setup() {
   choicesFrom_("Users", "school_id", "Schools", "school_id");
   choicesFrom_("Schools", "box_id", "Boxes", "box_id");
 
+  addSampleSchools_(props);
   sortBoxes_();
   makeBoxBooks_();
   if (!props.getProperty("FILES_FOLDER_ID")) props.setProperty("FILES_FOLDER_ID", DriveApp.createFolder(APP_NAME + " - Lesson plan files").getId());
@@ -1042,8 +1048,46 @@ function setup() {
   var formUrl = setupForm_(props, book);
   setupTrigger_("onRegister", function (t) { return t.forForm(FormApp.openById(props.getProperty("FORM_ID"))).onFormSubmit(); });
   setupTrigger_("onAdminEdit", function (t) { return t.forSpreadsheet(book).onEdit(); });
+  setupTrigger_("backup", function (t) { return t.timeBased().everyDays(1).atHour(2).inTimezone(TIME_ZONE); });
   console.log("Registration form: " + formUrl);
   console.log("Setup is done. Open the admin data here: " + book.getUrl());
+}
+// A separate area for trying things out. Added once: if an Admin removes it later, it does not come back.
+function addSampleSchools_(props) {
+  var ids = rows_("Schools").map(function (s) { return String(s.school_id); }).filter(Boolean);
+  if (!ids.length || props.getProperty("SAMPLE_ADDED")) return;
+  [["SAM-TTC", "Sample TTC", "TTC"], ["SAM-DS", "Sample DS", "DS"]].forEach(function (s) {
+    if (ids.indexOf(s[0]) < 0) append_("Schools", { school_id: s[0], name: s[1], type: s[2], status: "Active" });
+  });
+  props.setProperty("SAMPLE_ADDED", "yes");
+}
+
+// ---------- Backup: runs by itself every night. Copies every spreadsheet into a private folder and keeps the last 14 days. ----------
+// Sheet by sheet: a copy of the whole admin file would also make a new registration form every night.
+function backup() {
+  reset_();
+  var props = PropertiesService.getScriptProperties(), id = props.getProperty("BACKUP_FOLDER_ID"), day = today_();
+  if (!id) { id = DriveApp.createFolder(APP_NAME + " - Backups").getId(); props.setProperty("BACKUP_FOLDER_ID", id); }
+  var folder = DriveApp.getFolderById(id).createFolder(day), files = 0;
+  try {
+    [["", "Admin data"]].concat(rows_("Boxes").filter(function (b) { return b.box_id !== "" && b.spreadsheet_id !== ""; }).map(function (b) { return [String(b.box_id), "Box " + b.box_id]; })).forEach(function (x) {
+      var copy = SpreadsheetApp.create(APP_NAME + " - " + x[1] + " - backup " + day);
+      DriveApp.getFileById(copy.getId()).moveTo(folder);
+      copy.setSpreadsheetTimeZone(TIME_ZONE);
+      var empty = copy.getSheets()[0];
+      empty.setName("(empty)");
+      book_(x[0]).getSheets().forEach(function (s) { if (s.getName() !== "Sessions") s.copyTo(copy).setName(s.getName()); }); // logins are not needed
+      copy.deleteSheet(empty);
+      files++;
+    });
+  } catch (e) { folder.setTrashed(true); throw e; } // Google tells the owner by email; the older copies stay
+  // Only folders that this function made are removed, and only after a new copy is complete.
+  var made = JSON.parse(props.getProperty("BACKUPS") || "[]"), old = made.filter(function (b) { return b.day === day; });
+  made = made.filter(function (b) { return b.day !== day; }).concat({ day: day, id: folder.getId() });
+  while (made.length > KEEP_BACKUPS) old.push(made.shift());
+  props.setProperty("BACKUPS", JSON.stringify(made));
+  old.forEach(function (b) { try { DriveApp.getFolderById(b.id).setTrashed(true); } catch (e) { console.log("Already removed: " + b.day); } });
+  console.log("Backup is done: " + files + " files, " + made.length + " day(s) kept.");
 }
 function makeSheets_(book, sheets) {
   Object.keys(sheets).forEach(function (name) {
@@ -1085,9 +1129,14 @@ function sortBoxes_() {
 }
 function setupForm_(props, book) {
   var id = props.getProperty("FORM_ID");
-  if (id) { updateSchoolChoices_(); return FormApp.openById(id).getPublishedUrl(); }
+  if (id) {
+    updateSchoolChoices_();
+    var made = FormApp.openById(id);
+    if (made.getDescription() === FORM_NOTE) made.setDescription(FORM_NOTICE); // a text changed by hand stays
+    return made.getPublishedUrl();
+  }
   var form = FormApp.create(APP_NAME + ": register", true);
-  form.setDescription("Register once. We use your email only for login and contact.")
+  form.setDescription(FORM_NOTICE)
     .setCollectEmail(false).setLimitOneResponsePerUser(false).setShowLinkToRespondAgain(false)
     .setConfirmationMessage("Thank you. We sent you an email. If it does not arrive in a few minutes, check the spam folder. If it is not there, your email address may have a mistake: please register again.");
   try { form.setRequireLogin(false); } catch (e) { console.log("Please check in the form settings that anyone with the link can respond."); }

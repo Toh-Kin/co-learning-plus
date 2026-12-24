@@ -527,7 +527,8 @@
       var typed = field(teacherName, "Teacher's name", true, "No email or account is needed."); typed.hidden = teacher.value !== "other";
       var lessonDate = input("lessonDate", { type: "date", value: l.lessonDate || "" });
       var subject = choice("subject", pairs(o.subjects), l.subject), grade = choice("grade", pairs(o.grades), l.grade);
-      var video = input("video", { type: "url", placeholder: "Paste the link here", value: l.video ? "https://youtu.be/" + l.video : "", oninput: function () { check(); showVideo(); } });
+      var video = input("video", { type: "url", placeholder: "Paste the link here", value: l.video ? "https://youtu.be/" + l.video : "", oninput: function () { if (videoId() !== okFor) allowed.checked = false; check(); showVideo(); } });
+      var allowed = h("input", { type: "checkbox", id: "videoOk", checked: !!l.videoOk, onchange: function () { okFor = videoId(); check(); } }), okFor = l.video || "";
       var cpdDate = input("cpdDate", { type: "date", value: l.cpdText || "" });
       var aim = input("aim", { type: "text", maxlength: "300", placeholder: "What should pupils be able to do?", value: l.aim || "" });
       var focus = input("focus", { type: "text", maxlength: "300", placeholder: "What would you like colleagues to look at?", value: l.focus || "" });
@@ -581,14 +582,14 @@
       function check() {
         err.textContent = "";
         var first = empty([["Theme", theme.value.trim()], ["Teacher", teacher.value === "other" ? teacherName.value.trim() : teacher.value], ["Lesson date", lessonDate.value], ["Subject", subject.value], ["Grade / class", grade.value]]);
-        var then = empty([["YouTube link", videoId()], ["CPD date", cpdDate.value]]);
+        var then = empty([["YouTube link", videoId()], ["CPD date", cpdDate.value], ["permission to show the video", allowed.checked || (!draft && videoId() === l.video)]]);
         need.textContent = draft ? (first.length ? "To save a draft, still needed: " + first.join(", ") : then.length ? "To publish, still needed: " + then.join(", ") : "") : first.concat(then).length ? "Still needed: " + first.concat(then).join(", ") : "";
         save.disabled = !!(first.length || (!draft && then.length));
         if (publish) publish.disabled = !!(first.length || then.length);
       }
       function send(btn, pub) {
         err.textContent = "";
-        var data = { schoolId: school.id, theme: theme.value, teacherId: teacher.value === "other" ? "" : teacher.value, teacherName: teacher.value === "other" ? teacherName.value : "", subject: subject.value, grade: grade.value, lessonDate: lessonDate.value, video: video.value, cpdDate: cpdDate.value, aim: aim.value, focus: focus.value };
+        var data = { schoolId: school.id, theme: theme.value, teacherId: teacher.value === "other" ? "" : teacher.value, teacherName: teacher.value === "other" ? teacherName.value : "", subject: subject.value, grade: grade.value, lessonDate: lessonDate.value, video: video.value, videoOk: allowed.checked && !!videoId(), cpdDate: cpdDate.value, aim: aim.value, focus: focus.value };
         busy(btn, pub ? "Publishing..." : "Saving...", function () {
           return API.saveLesson(isNew ? "" : lesson.id, data, pub).then(function (saved) {
             var bad = [];
@@ -610,6 +611,7 @@
               field(lessonDate, "Lesson date", true), field(subject, "Subject", true), field(grade, "Grade / class", true))),
           h("section", { class: "box" }, h("h2", null, "Needed to publish"), h("p", { class: "small" }, "Participants can see the lesson once these are filled in and you publish it."),
             field(video, "YouTube link (unlisted)", true), videoMsg, videoBox,
+            h("label", { class: "choice" }, allowed, h("span", null, "I have permission to show this video to the participants, also from the people who can be seen in it.", h("i", null, " *"))),
             h("div", { class: "two" }, field(cpdDate, "CPD date", true), h("div", { class: "field" }, h("b", null, "Evaluation criteria"), h("div", { class: "fixed" }, o.criteria), h("p", { class: "small" }, "Fixed for the pilot.")))),
           h("section", { class: "box" }, h("h2", null, "Optional"), h("p", { class: "small" }, "Helps participants prepare"),
             h("div", { class: "two" }, field(aim, "Aim (one line)"), field(focus, "Please look at (one line)")),
@@ -1175,7 +1177,8 @@
         });
       } }, h("label", { for: "email" }, "Email"), input, err, send, help),
       register ? h("p", { class: "small" }, "New here? ", h("a", { href: register, class: "u" }, "Register")) : null,
-      h("p", { class: "small" }, "You stay logged in on this device for 30 days."));
+      h("p", { class: "small" }, "You stay logged in on this device for 30 days."),
+      h("p", { class: "small" }, "What you write can be read by teachers in your group of schools and by the project team. Please do not write pupils' names."));
     input.addEventListener("input", function () { err.textContent = ""; send.hidden = false; help.hidden = true; });
     input.focus();
   }

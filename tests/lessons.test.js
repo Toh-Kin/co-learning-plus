@@ -77,7 +77,7 @@ test("a teacher with no account: a typed name, no email", () => {
   const c = ok(call("sa", "saveLesson", { id: l.id, lesson: full(f, { teacherName: "ignored" }) })); assert.equal(c.teacher, "part"); assert.equal(c.teacherName, "");
 });
 test("setup adds a new column to an older sheet and keeps its lessons", () => {
-  const { f, call } = ready(), l = ok(call("sa", "saveLesson", { lesson: basics(f) })), s = f.boxSheet("AAA", "Lessons"); s.data.forEach(r => r.pop());
+  const { f, call } = ready(), l = ok(call("sa", "saveLesson", { lesson: basics(f) })), s = f.boxSheet("AAA", "Lessons"); s.data.forEach(r => r.splice(-3));
   assert.ok(!s.data[0].includes("teacher_name")); assert.equal(ok(call("sa", "getLesson", { id: l.id })).teacher, "part");
-  f.g.reset_(); f.g.setup(); assert.equal(s.data[0].at(-1), "teacher_name"); assert.equal(ok(call("sa", "saveLesson", { id: l.id, lesson: basics(f, { teacherId: "", teacherName: "New" }) })).teacher, "New");
+  f.g.reset_(); f.g.setup(); assert.deepEqual(s.data[0].slice(-3), ["teacher_name", "video_ok_by", "video_ok_at"]); assert.equal(ok(call("sa", "saveLesson", { id: l.id, lesson: basics(f, { teacherId: "", teacherName: "New" }) })).teacher, "New");
 });

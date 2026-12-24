@@ -18,7 +18,7 @@ test("setup can run twice and keeps the data", () => {
 });
 test("login works, email case and spaces do not matter", () => {
   const f = ready(), d = login(f, " C.Mugisha@Example.com ");
-  assert.deepEqual(d.me, { id: "U-1", name: "C. Mugisha", role: "Participant", school: "Sample TTC", boxId: "BOX1", canCreate: false });
+  assert.deepEqual(d.me, { id: "U-1", name: "C. Mugisha", role: "Participant", school: "Demo TTC", boxId: "BOX1", canCreate: false });
   assert.equal(d.criteria.length, 7);
   assert.equal(f.call("start", {}, d.token).data.me.id, "U-1");
   assert.equal(f.mails[0].to, "c.mugisha@example.com");
@@ -87,7 +87,7 @@ test("schools are put in one box per area, and areas cannot see each other", () 
   f.sheet("Boxes").appendRow(["BOX1", "Pilot", "", "Active"]);
   [["AAA-TTC", "TTC A", "TTC"], ["AAA-DS", "GS A", "DS"], ["BBB-TTC", "TTC B", "TTC"], ["BBB-DS", "GS B", "DS"]].forEach(r => f.sheet("Schools").appendRow(r.concat("BOX1", "Active")));
   for (let i = 0; i < 2; i++) { f.g.reset_(); f.g.setup(); }
-  assert.deepEqual(f.sheet("Boxes").data.slice(1).map(r => [r[0], r[1], r[3]]), [["BOX1", "Pilot", "Archived"], ["AAA", "TTC A & GS A", "Active"], ["BBB", "TTC B & GS B", "Active"]]);
+  assert.deepEqual(f.sheet("Boxes").data.slice(1).map(r => [r[0], r[1], r[3]]), [["BOX1", "Pilot", "Archived"], ["AAA", "TTC A & GS A", "Active"], ["BBB", "TTC B & GS B", "Active"], ["SAM", "Sample TTC & Sample DS", "Active"]]);
   [["U-1", "a@example.com", "A", "AAA-TTC", "Participant"], ["U-2", "b@example.com", "B", "AAA-DS", "School Admin"], ["U-3", "c@example.com", "C", "BBB-DS", "Ambassador"]].forEach(r => f.sheet("Users").appendRow(r.concat("", "Active", "", "")));
   const a = login(f, "a@example.com").token, b = login(f, "b@example.com").token, c = login(f, "c@example.com").token, k = login(f, "kin@example.com").token;
   const see = (t, boxId) => f.call("getBox", { boxId }, t).ok;

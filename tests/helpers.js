@@ -15,7 +15,7 @@ function ready() {
 }
 const date = (f, n) => new Date(Date.now() + f.clock.skew + n * DAY + 7200000).toISOString().slice(0, 10);
 const basics = (f, o) => ({ theme: "Fractions", teacherId: "U-part", subject: "Maths", grade: "P4", lessonDate: date(f, -3), ...o });
-const full = (f, o) => basics(f, { video: "https://youtu.be/l5QGeScx6ME?si=abc", cpdDate: date(f, 3), ...o });
+const full = (f, o) => basics(f, { video: "https://youtu.be/l5QGeScx6ME?si=abc", videoOk: true, cpdDate: date(f, 3), ...o });
 const ok = r => { assert.equal(r.ok, true, r.code + ": " + r.message); return r.data; };
 const no = (r, code) => { assert.equal(r.ok, false); assert.equal(r.code, code, r.message); };
 
